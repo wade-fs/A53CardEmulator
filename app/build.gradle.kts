@@ -51,8 +51,8 @@ android {
         // Dynamic color needs Android 12, so the theme has no static fallback palette.
         minSdk = 35
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 20261208
+        versionName = "2026.12.08"
 
         buildConfigField("boolean", "GITHUB_UPDATE_CHECK", githubUpdateCheck.toString())
     }
