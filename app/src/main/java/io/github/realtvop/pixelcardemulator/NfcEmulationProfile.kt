@@ -14,17 +14,25 @@ data class NfcAParams(
     val platformConfig: Byte,
     val selInfo: Byte,
     val rats: Byte,
+    val configControl: Byte = 0x00,
 ) {
-    fun formatSummary(): String =
-        "SDD=%02X · CFG=%02X · SAK=%02X · RATS=%02X".format(
+    fun formatSummary(): String {
+        val base = "SDD=%02X · CFG=%02X · SAK=%02X · RATS=%02X".format(
             bitFrameSdd.toInt() and 0xFF,
             platformConfig.toInt() and 0xFF,
             selInfo.toInt() and 0xFF,
             rats.toInt() and 0xFF,
         )
+        return if (configControl != 0.toByte()) {
+            "$base · CTRL=%02X".format(configControl.toInt() and 0xFF)
+        } else {
+            base
+        }
+    }
 
     companion object {
         val Pixel = NfcAParams(0x04, 0x00, 0x00, 0x00)
+        val SamsungDhType4A = NfcAParams(0x04, 0x00, 0x20, 0x40, configControl = 0x01)
         val MifareClassic1K = NfcAParams(0x04, 0x00, 0x08, 0x00)
         val MifareClassic4K = NfcAParams(0x02, 0x00, 0x18, 0x00)
         val Type4A = NfcAParams(0x04, 0x00, 0x20, 0x40)
@@ -58,6 +66,7 @@ enum class EmulationProfilePreset(
     val uidOnly: Boolean = false,
 ) {
     Auto("auto", R.string.profile_auto, null),
+    SamsungDhType4A("samsung_dh_type_4a", R.string.profile_samsung_dh_type_4a, NfcAParams.SamsungDhType4A),
     MifareClassic1K("mifare_1k", R.string.profile_mifare_1k, NfcAParams.MifareClassic1K),
     MifareClassic4K("mifare_4k", R.string.profile_mifare_4k, NfcAParams.MifareClassic4K),
     Minimal("minimal", R.string.profile_minimal, NfcAParams.Pixel),

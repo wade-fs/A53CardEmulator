@@ -16,10 +16,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.random.Random
 
 private const val RawPreferences = "raw_nfc_state"
 private const val RawRestorePendingKey = "restore_pending"
 private const val RawSnapshotKey = "original_configuration"
+private const val RawLastActiveUidKey = "last_active_uid"
 private const val RawRoutingRestorePendingKey = "routing_restore_pending"
 private const val RawRoutingSnapshotKey = "original_routing_table"
 private const val RawOemRoutingOverrideKey = "oem_routing_override_active"
@@ -59,7 +61,11 @@ internal object RawNfcDeviceCatalog {
             (manufacturer == "sony" && model == "XQ-EC72")
 
     val defaultParams: NfcAParams
-        get() = if (manufacturer == "google") NfcAParams.Pixel else NfcAParams.CtsType4A
+        get() = when (manufacturer) {
+            "google" -> NfcAParams.Pixel
+            "samsung" -> NfcAParams.SamsungDhType4A
+            else -> NfcAParams.CtsType4A
+        }
 
     val prefersDiscoveryTechnology: Boolean
         get() = Build.VERSION.SDK_INT >= 35 && manufacturer == "oneplus" && model == "CPH2747"
@@ -140,6 +146,8 @@ internal class RawNciCardEmulator(
         check(original.keys.containsAll(RequiredSnapshotParameters)) {
             context.getString(R.string.raw_snapshot_incomplete)
         }
+
+        preferences.edit().putString(RawLastActiveUidKey, uid.toHex()).commit()
 
         pollingControl.withPaused(fieldResetDelayMillis()) {
             setPreferredConfiguration(uid, config)
@@ -304,12 +312,18 @@ internal class RawNciCardEmulator(
             restoreOemRouting()
         }
         val wasRawRoutingPending = hasPendingRoutingRestore
+        val lastActiveUid = preferences.getString(RawLastActiveUidKey, null)
+            ?.let { runCatching { it.hexToBytes() }.getOrNull() }
         val snapshot = loadSnapshot().takeIf { preferences.getBoolean(RawRestorePendingKey, false) }
         pollingControl.withPaused {
             restoreRoutingIfNeeded()
             if (snapshot != null) {
-                setConfig(snapshot.entries.map { it.key to it.value })
-                requireUid(snapshot.getValue(LaNfcid1), R.string.raw_uid_not_restored)
+                // Always clear LA_NFCID1 with empty bytes rather than writing back a potentially
+                // stale card UID captured in an earlier snapshot.
+                val restoreParams = snapshot.entries.map { (id, value) ->
+                    if (id == LaNfcid1) id to ByteArray(0) else id to value
+                }
+                setConfig(restoreParams)
             } else {
                 setConfig(
                     listOf(
@@ -320,14 +334,18 @@ internal class RawNciCardEmulator(
                     ),
                 )
             }
-        }
-        if (snapshot != null && !uidMatches(snapshot.getValue(LaNfcid1))) {
-            pollingControl.withPaused {
-                setConfig(snapshot.entries.map { it.key to it.value })
-                Thread.sleep(120)
-                requireUid(snapshot.getValue(LaNfcid1), R.string.raw_original_uid_lost_after_resume)
+            if (lastActiveUid != null && uidMatches(lastActiveUid)) {
+                setConfig(listOf(LaNfcid1 to generateRandomRid(excluding = lastActiveUid)))
             }
-            requireUid(snapshot.getValue(LaNfcid1), R.string.raw_original_uid_not_retained_after_replay)
+        }
+        if (lastActiveUid != null && uidMatches(lastActiveUid)) {
+            pollingControl.withPaused {
+                setConfig(listOf(LaNfcid1 to generateRandomRid(excluding = lastActiveUid)))
+                Thread.sleep(120)
+                if (uidMatches(lastActiveUid)) {
+                    throw NfcEmulationException(context.getString(R.string.raw_uid_not_restored))
+                }
+            }
         }
         if (wasRawRoutingPending) {
             triggerNfcServiceRoutingRecommit()
@@ -542,7 +560,7 @@ internal class RawNciCardEmulator(
     private fun setProfile(uid: ByteArray, params: NfcAParams) {
         setConfig(
             listOf(
-                NfccConfigControl to byteArrayOf(0x00),
+                NfccConfigControl to byteArrayOf(params.configControl),
                 LaBitFrameSdd to byteArrayOf(params.bitFrameSdd),
                 LaPlatformConfig to byteArrayOf(params.platformConfig),
                 LaSelInfo to byteArrayOf(params.selInfo),
@@ -550,6 +568,15 @@ internal class RawNciCardEmulator(
                 LiARatsTb1 to byteArrayOf(params.rats),
             ),
         )
+    }
+
+    private fun generateRandomRid(excluding: ByteArray?): ByteArray {
+        val bytes = ByteArray(4)
+        do {
+            Random.nextBytes(bytes)
+            bytes[0] = 0x08
+        } while (excluding != null && bytes.contentEquals(excluding))
+        return bytes
     }
 
     private fun setPreferredConfiguration(uid: ByteArray, config: CardEmulationConfig) {
@@ -668,6 +695,7 @@ internal class RawNciCardEmulator(
         check(
             preferences.edit()
                 .remove(RawSnapshotKey)
+                .remove(RawLastActiveUidKey)
                 .putBoolean(RawRestorePendingKey, false)
                 .commit(),
         ) { context.getString(R.string.raw_snapshot_clear_failed) }

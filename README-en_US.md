@@ -1,0 +1,103 @@
+# PixelCardEmulator
+
+English | [正體中文](README.md) | [简体中文](README-zh_CN.md)
+
+> An NFC Card Emulator that **actually works on Pixel phones, root not required.**
+
+[![Android](https://img.shields.io/badge/Android-15%2B%20(API%2035%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Root Not Required](https://img.shields.io/badge/Root-Not%20Required-success)](#setup)
+
+**PixelCardEmulator** enables NFC-A (ISO 14443-A) card identity (UID) emulation on Google Pixel and select devices without root, unlocking custom UID simulation previously blocked by Android's randomized HCE UID policy.
+
+## Features
+
+- **No Root Required**: Grants the one-time `WRITE_SECURE_SETTINGS` permission through Shizuku, on-device wireless debugging, or computer ADB.
+- **Dual Emulation Backends**:
+  - **OEM Extension (Android 15+)**: Uses platform `NfcOemExtension.emulateNfcTechnologyATag`.
+  - **Raw NCI Fallback**: Direct controller communication via vendor NCI commands with automatic parameter snapshot and restore.
+- **UID Support**: 4-byte, 7-byte, and 10-byte NFC-A UIDs.
+- **Card Management**: Read cards via NFC, enter hex UIDs manually, set default card, and mask UIDs for privacy.
+- **Quick Settings Tile**: Open a card picker and activate or deactivate a saved card directly from Android Quick Settings.
+- **Material 3 Expressive UI**: Dynamic Color, smooth transitions, swipe actions, and haptics.
+- **A53CardEmulator Fork Enhancements** (tested on Samsung Galaxy A53 `SM-A5360`, Android 16):
+  - **Bypass eSE Host Routing**: Routes `TECHNOLOGY_A` / `PROTOCOL_ISO_DEP` to the host (`0x00`) via `NfcOemExtension.overwriteRoutingTable` (with Raw NCI fallback) and restores on deactivation.
+  - **Per-Card RF Profiles**: Supports `Samsung DH Type-4A (SAK 20, CTRL 01)`, `MIFARE Classic 1K/4K`, `Minimal / Pixel`, `Standard ISO-DEP Type 4A`, `UID only`, and custom `SDD / CFG / SAK / RATS` bytes.
+  - **Scanner & Card Controls**: Displays scanned `ATQA / SAK / Tech`, performs read-only MIFARE Classic sector checks, supports UID byte-order reversal, and adds a visible `⋮` menu on every card row.
+  - **Live NFC Diagnostics & Traditional Chinese**: Built-in `CORE_GET_CONFIG` & routing diagnostics plus full `zh-Hant` UI support.
+
+## Screenshots
+
+These demo screenshots were captured from the Android Emulator. The editor uses the non-sensitive example UID `04 A1 B2 C3`.
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="Card list" width="240">
+      <br>
+      <sub>Card list with the saved demo card</sub>
+    </td>
+    <td align="center">
+      <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Add card and UID editor" width="240">
+      <br>
+      <sub>Add a card and edit its example UID</sub>
+    </td>
+  </tr>
+</table>
+
+## Requirements
+
+- **Device**: Google Pixel running **Android 15+** (or compatible Samsung / OnePlus / Sony devices via Raw NCI).
+- **Permission**: `android.permission.WRITE_SECURE_SETTINGS` (granted once through one of the setup methods below).
+
+## Setup
+
+1. Install the APK.
+2. Open the app and choose one permission setup method:
+   - **Shizuku**: Start Shizuku, tap **Grant with Shizuku**, and approve the request.
+   - **Wireless debugging**: Tap **Grant with wireless debugging**. In Developer options, open **Wireless debugging** → **Pair device with pairing code**, then enter the code from the setup notification.
+   - **Computer ADB**: Run:
+   ```bash
+   adb shell pm grant io.github.realtvop.pixelcardemulator android.permission.WRITE_SECURE_SETTINGS
+   ```
+3. Enable NFC, open the app, scan or add your card, and tap to activate.
+
+## Limitations
+
+- **UID Only**: Emulates only the ISO 14443-A UID (`NFCID1`). Does **not** emulate encrypted card data (e.g. MIFARE Classic sectors, DESFire crypto, or bank payment cards).
+- **Authorized Use Only**: Use the app only with cards and systems you own or are explicitly authorized to test.
+- **On-Device Only**: Network access is used to connect to Android's wireless ADB service on the same device during permission setup. The APK from GitHub Releases also asks GitHub for the latest release at most once a day, to show an update banner; F-Droid and self-built APKs never do. The app does not upload card UIDs and includes no analytics or telemetry.
+- **Raw NCI Safety**: Raw NCI mode temporarily changes NFC controller parameters and automatically snapshots and restores the original configuration.
+- **Explicit Permission Grant**: `WRITE_SECURE_SETTINGS` is granted only after the user explicitly chooses Shizuku, wireless debugging, or computer ADB setup.
+
+## Build
+
+```bash
+./gradlew assembleDebug
+```
+
+## F-Droid preparation
+
+F-Droid listing text, changelog, and emulator screenshots are stored in [`fastlane/metadata/android/`](fastlane/metadata/android/). The [F-Droid build workflow](.github/workflows/fdroid.yml) validates the source build with the F-Droid buildserver container. F-Droid signs the APKs it builds, so the build recipe in [`.github/fdroid/metadata.yml.in`](.github/fdroid/metadata.yml.in) passes `-PallowUnsignedRelease=true`; without it, `assembleRelease` stops when no signing key is configured.
+
+### Signed release builds
+
+Create a local keystore and Gradle signing properties when preparing the first release:
+
+```bash
+./scripts/prepare-signing.sh
+./gradlew assembleRelease
+```
+
+Keep `release-keystore.jks` and `keystore.properties` private. For the release workflow, add these repository Actions secrets:
+
+- `ANDROID_KEYSTORE_BASE64`: base64-encoded `release-keystore.jks`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Push a tag such as `v0.1` to build the signed APK and create a draft GitHub release with the APK attached. The workflow builds with `-PgithubUpdateCheck=true`, which turns on the in-app update banner. The banner offers a release only once it is published (drafts and pre-releases are skipped) and only if its tag is a plain version such as `v0.1.2`. Every pushed commit also produces an unsigned debug APK in the **Development Build** workflow's Actions artifact; it is not published as a release.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

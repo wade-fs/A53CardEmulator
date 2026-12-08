@@ -131,6 +131,7 @@
     <!-- Emulation profiles and diagnostics -->
     <string name="emulation_profile">模拟配置文件</string>
     <string name="profile_auto">自动（设备默认）</string>
+    <string name="profile_samsung_dh_type_4a">Samsung 主机 Type-4A (SAK 20, CTRL 01)</string>
     <string name="profile_mifare_1k">MIFARE Classic 1K (SAK 08)</string>
     <string name="profile_mifare_4k">MIFARE Classic 4K (SAK 18)</string>
     <string name="profile_minimal">精简 / Pixel (SAK 00)</string>

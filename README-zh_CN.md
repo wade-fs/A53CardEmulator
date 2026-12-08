@@ -1,6 +1,6 @@
 # PixelCardEmulator
 
-[English](README.md) | 简体中文
+[正體中文](README.md) | [English](README-en_US.md) | 简体中文
 
 > 一款**无需 Root、真正能在 Pixel 手机上使用**的 NFC 卡片模拟器。
 
@@ -20,6 +20,11 @@
 - **卡片管理**：通过 NFC 读取卡片、手动输入十六进制 UID、设置默认卡片，并可隐藏 UID 以保护隐私。
 - **快速设置磁贴**：在 Android 快速设置中打开选卡界面，并直接激活或停用已保存的卡片。
 - **Material 3 Expressive 界面**：动态取色、流畅的过渡动画、滑动操作和触感反馈。
+- **A53CardEmulator 分支增强特性**（已在 Samsung Galaxy A53 `SM-A5360` / Android 16 实测）：
+  - **绕过 eSE 的主机路由**：支持通过 `NfcOemExtension.overwriteRoutingTable`（及原始 NCI 备用方案）将 `TECHNOLOGY_A` / `PROTOCOL_ISO_DEP` 临时路由至主机（`0x00`），停用后自动还原。
+  - **单卡独立射频配置**：支持 `Samsung 主机 Type-4A (SAK 20, CTRL 01)`、`MIFARE Classic 1K/4K`、`精简 / Pixel`、`标准 ISO-DEP Type 4A`、`仅写入 UID` 及自定义 `SDD / CFG / SAK / RATS` 参数。
+  - **扫描增强与卡片操作**：扫描时显示 `ATQA / SAK / 技术类型`、自动只读检查 MIFARE Classic 扇区是否为空，支持 UID 反转字节序与卡片 `⋮` 操作菜单。
+  - **实时 NFC 诊断与正体中文**：内置 `CORE_GET_CONFIG` 与路由诊断工具，并完整支持正体中文（`zh-Hant`）界面。
 
 ## 演示截图
 

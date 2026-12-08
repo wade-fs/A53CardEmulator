@@ -85,4 +85,19 @@ class NfcEmulationProfileTest {
         assertEquals("08", 0x08.toByte().toHexByte())
         assertEquals("FF", 0xFF.toByte().toHexByte())
     }
+
+    @Test
+    fun samsungDhType4AParamsIncludeConfigControl() {
+        val params = NfcAParams.SamsungDhType4A
+        assertEquals(0x04.toByte(), params.bitFrameSdd)
+        assertEquals(0x00.toByte(), params.platformConfig)
+        assertEquals(0x20.toByte(), params.selInfo)
+        assertEquals(0x40.toByte(), params.rats)
+        assertEquals(0x01.toByte(), params.configControl)
+        assertEquals("SDD=04 · CFG=00 · SAK=20 · RATS=40 · CTRL=01", params.formatSummary())
+        assertEquals(
+            params,
+            CardEmulationConfig(EmulationProfilePreset.SamsungDhType4A).resolveParams(NfcAParams.CtsType4A),
+        )
+    }
 }
