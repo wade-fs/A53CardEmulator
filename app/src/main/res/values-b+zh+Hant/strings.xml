@@ -155,4 +155,9 @@
     <string name="refresh">重新整理</string>
     <string name="copy_report">複製</string>
     <string name="close">關閉</string>
+    <string name="route_to_host_mode">將 NFC-A 路由至主機（繞過 eSE）</string>
+    <string name="mifare_all_empty">MIFARE Classic（%1$d B，%2$d 磁區）：預設金鑰，所有資料區皆為空</string>
+    <string name="mifare_summary">MIFARE Classic（%1$d B，%2$d 磁區）：含資料磁區 [%3$s]，加密／自訂金鑰：%4$d 個</string>
+    <string name="mifare_none">無</string>
+    <string name="mifare_scan_interrupted">（讀完磁區前卡片已移開，請貼穩約 0.5 秒再試。）</string>
 </resources>

@@ -109,6 +109,9 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
     var forceRaw by mutableStateOf(emulator.forceRaw)
         private set
 
+    var routeToHost by mutableStateOf(emulator.routeToHost)
+        private set
+
     var restartDiscoveryAfterSwitch by mutableStateOf(emulator.restartDiscoveryAfterSwitch)
         private set
 
@@ -188,6 +191,16 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleForceRaw() {
         forceRaw = !forceRaw
         emulator.forceRaw = forceRaw
+        if (!emulatorUiState.busy) {
+            activeId?.let { id -> cards.find { it.id == id } }?.let { activeCard ->
+                runAction(PendingAction.Activate(activeCard, activeCard))
+            }
+        }
+    }
+
+    fun toggleRouteToHost() {
+        routeToHost = !routeToHost
+        emulator.routeToHost = routeToHost
         if (!emulatorUiState.busy) {
             activeId?.let { id -> cards.find { it.id == id } }?.let { activeCard ->
                 runAction(PendingAction.Activate(activeCard, activeCard))
@@ -454,6 +467,12 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
         appendLine("OEM Extension: ${if (snapshot.oemSupported) "Supported" else "Unavailable"}")
         appendLine("Raw NCI: ${if (snapshot.rawNciSupported) "Supported" else "Unavailable"}")
         appendLine("Active Route: ${snapshot.activeBackend ?: "none"} (forceRaw=${snapshot.forceRaw})")
+        appendLine(
+            "Route Tech-A to Host: ${if (snapshot.routeToHost) "On" else "Off"} " +
+                "(overrideRoutingTable API: ${if (snapshot.overrideRoutingApiAvailable) "Available" else "Unavailable"})",
+        )
+        snapshot.lastRoutingStatus?.let { appendLine("Last Routing Action: $it") }
+        snapshot.oemRoutingInfo?.let { appendLine("OEM Routing Info: $it") }
         appendLine("Device Default RF: ${snapshot.defaultParams.formatSummary()}")
         appendLine()
         if (activeCard != null) {
@@ -485,6 +504,14 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("  0x85 NFCC_CONFIG_CONTROL: ${params[NfccConfigControl]?.toSpacedHex() ?: "n/a"}")
             appendLine("  0x58 LI_A_RATS_TB1: ${params[LiARatsTb1]?.toSpacedHex() ?: "n/a"}")
             appendLine("  0x59 LI_A_HISTORICAL_BYTES: ${params[LiAHistoricalBytes]?.toSpacedHex()?.ifBlank { "(empty)" } ?: "n/a"}")
+        }
+        appendLine()
+        val routing = snapshot.routingEntries
+        if (routing != null) {
+            appendLine("Live Routing Table (RF_GET_LISTEN_MODE_ROUTING):")
+            appendLine(formatRoutingSummary(routing))
+        } else {
+            appendLine("Live Routing Table: ${snapshot.routingError ?: "unavailable"}")
         }
     }.trimEnd()
 }

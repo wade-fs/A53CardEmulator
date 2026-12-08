@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.nfc.NfcManager
+import android.nfc.cardemulation.CardEmulation
 import android.os.Build
 import androidx.annotation.StringRes
 import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -18,6 +20,9 @@ import java.util.concurrent.atomic.AtomicReference
 private const val RawPreferences = "raw_nfc_state"
 private const val RawRestorePendingKey = "restore_pending"
 private const val RawSnapshotKey = "original_configuration"
+private const val RawRoutingRestorePendingKey = "routing_restore_pending"
+private const val RawRoutingSnapshotKey = "original_routing_table"
+private const val RawOemRoutingOverrideKey = "oem_routing_override_active"
 private const val ResponseTimeoutSeconds = 4L
 private const val PollingPauseMillis = 40_000L
 
@@ -74,17 +79,30 @@ internal object RawNfcDeviceCatalog {
 internal class RawNciCardEmulator(
     private val context: Context,
     private val shouldRestartDiscovery: () -> Boolean = { true },
+    private val shouldRouteToHost: () -> Boolean = { false },
 ) : NfcCardEmulationBackend {
     private val preferences = context.getSharedPreferences(RawPreferences, Context.MODE_PRIVATE)
     private val adapter = context.getSystemService(NfcManager::class.java)?.defaultAdapter
     private val transport = RawNciTransport(context, adapter)
     private val pollingControl = PollingControl(context, adapter)
 
+    @Volatile
+    var lastRoutingStatus: String? = null
+        private set
+
     override val isSupported: Boolean
         get() = transport.isSupported
 
     val hasPendingRestore: Boolean
-        get() = preferences.getBoolean(RawRestorePendingKey, false)
+        get() = preferences.getBoolean(RawRestorePendingKey, false) ||
+            hasPendingRoutingRestore ||
+            hasPendingOemRoutingRestore
+
+    private val hasPendingRoutingRestore: Boolean
+        get() = preferences.getBoolean(RawRoutingRestorePendingKey, false)
+
+    private val hasPendingOemRoutingRestore: Boolean
+        get() = preferences.getBoolean(RawOemRoutingOverrideKey, false)
 
     fun setActivity(activity: Activity?) {
         pollingControl.setActivity(activity)
@@ -94,7 +112,27 @@ internal class RawNciCardEmulator(
         require(uid.size in SupportedUidSizes) { "Unsupported UID length" }
         ensureNfcEnabled()
 
-        val original = if (hasPendingRestore) {
+        var oemRoutingApplied = false
+        var oemRoutingError: String? = null
+        if (shouldRouteToHost()) {
+            val oemResult = tryOemOverwriteRoutingTable(
+                protocol = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DH,
+                technology = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DH,
+                emptyAid = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DH,
+                sc = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_UNSET,
+            )
+            if (oemResult.isSuccess) {
+                preferences.edit().putBoolean(RawOemRoutingOverrideKey, true).commit()
+                lastRoutingStatus = oemResult.getOrNull()
+                oemRoutingApplied = true
+            } else {
+                oemRoutingError = oemResult.exceptionOrNull()?.message
+            }
+        } else if (hasPendingOemRoutingRestore) {
+            restoreOemRouting()
+        }
+
+        val original = if (preferences.getBoolean(RawRestorePendingKey, false)) {
             loadSnapshot()
         } else {
             pollingControl.withPaused { readCompleteSnapshot() }.also(::savePendingSnapshot)
@@ -106,6 +144,9 @@ internal class RawNciCardEmulator(
         pollingControl.withPaused(fieldResetDelayMillis()) {
             setPreferredConfiguration(uid, config)
             requireUid(uid, R.string.raw_uid_not_retained)
+            if (!oemRoutingApplied) {
+                applyHostRoutingIfRequested(oemRoutingError)
+            }
         }
 
         if (!uidMatches(uid)) {
@@ -113,6 +154,9 @@ internal class RawNciCardEmulator(
                 setPreferredConfiguration(uid, config)
                 Thread.sleep(120)
                 requireUid(uid, R.string.raw_uid_overwritten_after_resume)
+                if (!oemRoutingApplied) {
+                    applyHostRoutingIfRequested(oemRoutingError)
+                }
             }
             requireUid(uid, R.string.raw_uid_overwritten_after_replay)
         }
@@ -147,10 +191,122 @@ internal class RawNciCardEmulator(
         }
     }
 
+    /**
+     * Read-only inspection of the live listen-mode routing table via `RF_GET_LISTEN_MODE_ROUTING`.
+     */
+    fun readLiveRoutingTable(): Pair<List<NciRoutingEntry>?, String?> {
+        if (adapter == null) return null to context.getString(R.string.nfc_unavailable)
+        if (!adapter.isEnabled) return null to context.getString(R.string.nfc_turn_on_to_activate)
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            return null to context.getString(R.string.permission_required)
+        }
+        if (!transport.isSupported) return null to context.getString(R.string.uid_emulation_unsupported)
+
+        return runCatching {
+            val (rsp, ntfs) = transport.commandWithNotifications(RfManagementGroup, RfGetListenModeRouting, ByteArray(0))
+            val status = rsp.firstOrNull()?.toInt()?.and(0xFF)
+            if (status != 0) {
+                return null to "RF_GET_LISTEN_MODE_ROUTING RSP status 0x%02X".format(status ?: -1)
+            }
+            if (ntfs.isEmpty()) {
+                return null to "RF_GET_LISTEN_MODE_ROUTING RSP OK, no NTF received"
+            }
+            val entries = ntfs.flatMap { parseRoutingNtfPayload(it).second }
+            entries to null
+        }.getOrElse { error ->
+            null to (error.message ?: context.getString(R.string.raw_communication_failed))
+        }
+    }
+
+    fun isOverrideRoutingApiAvailable(): Boolean {
+        val nfcAdapter = adapter ?: return false
+        val ceAvailable = runCatching {
+            val ce = CardEmulation.getInstance(nfcAdapter)
+            findMethod(
+                ce.javaClass,
+                "overrideRoutingTable",
+                Activity::class.java,
+                String::class.java,
+                String::class.java,
+            )
+        }.isSuccess
+        val oemAvailable = runCatching {
+            val ext = findMethod(NfcAdapter::class.java, "getNfcOemExtension").invoke(nfcAdapter)
+                ?: error("null")
+            runCatching {
+                findMethod(
+                    ext.javaClass,
+                    "overwriteRoutingTable",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                )
+            }.getOrElse {
+                findMethod(
+                    ext.javaClass,
+                    "overwriteRoutingTable",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                )
+            }
+        }.isSuccess
+        return ceAvailable || oemAvailable
+    }
+
+    fun inspectOemRoutingDiagnostics(): String {
+        val nfcAdapter = adapter ?: return "no NfcAdapter"
+        return runCatching {
+            val ext = findMethod(NfcAdapter::class.java, "getNfcOemExtension").invoke(nfcAdapter)
+                ?: return "getNfcOemExtension() returned null"
+            val methods = ext.javaClass.methods
+                .filter {
+                    val n = it.name.lowercase()
+                    "rout" in n || "emulate" in n || "nfcee" in n
+                }
+                .map { "${it.name}(${it.parameterCount})" }
+                .distinct()
+                .sorted()
+            val statusStr = runCatching {
+                val statusObj = findMethod(ext.javaClass, "getRoutingStatus").invoke(ext)
+                if (statusObj == null) {
+                    "null"
+                } else {
+                    val cls = statusObj.javaClass
+                    val def = runCatching { findMethod(cls, "getDefaultRoute").invoke(statusObj) }.getOrNull()
+                    val iso = runCatching { findMethod(cls, "getDefaultIsoDepRoute").invoke(statusObj) }.getOrNull()
+                    val off = runCatching { findMethod(cls, "getDefaultOffHostRoute").invoke(statusObj) }.getOrNull()
+                    if (def != null || iso != null || off != null) {
+                        "default=$def, isoDep=$iso, offHost=$off"
+                    } else {
+                        statusObj.toString()
+                    }
+                }
+            }.getOrElse { "err:${it.cause?.message ?: it.message}" }
+            val tableStr = runCatching {
+                val tbl = findMethod(ext.javaClass, "getRoutingTable").invoke(ext)
+                when (tbl) {
+                    is Collection<*> -> "${tbl.size} entries"
+                    null -> "null"
+                    else -> tbl.toString()
+                }
+            }.getOrElse { "err:${it.cause?.message ?: it.message}" }
+            "methods=[${methods.joinToString(", ")}]; status=[$statusStr]; table=[$tableStr]"
+        }.getOrElse { error ->
+            "unavailable (${error.cause?.message ?: error.message})"
+        }
+    }
+
     override fun deactivate() {
         ensureNfcEnabled()
-        val snapshot = loadSnapshot().takeIf { hasPendingRestore }
+        if (hasPendingOemRoutingRestore) {
+            restoreOemRouting()
+        }
+        val wasRawRoutingPending = hasPendingRoutingRestore
+        val snapshot = loadSnapshot().takeIf { preferences.getBoolean(RawRestorePendingKey, false) }
         pollingControl.withPaused {
+            restoreRoutingIfNeeded()
             if (snapshot != null) {
                 setConfig(snapshot.entries.map { it.key to it.value })
                 requireUid(snapshot.getValue(LaNfcid1), R.string.raw_uid_not_restored)
@@ -173,7 +329,214 @@ internal class RawNciCardEmulator(
             }
             requireUid(snapshot.getValue(LaNfcid1), R.string.raw_original_uid_not_retained_after_replay)
         }
+        if (wasRawRoutingPending) {
+            triggerNfcServiceRoutingRecommit()
+        }
         clearPendingSnapshot()
+    }
+
+    private fun applyHostRoutingIfRequested(oemError: String? = null) {
+        if (!shouldRouteToHost()) {
+            restoreRoutingIfNeeded()
+            lastRoutingStatus = "disabled"
+            return
+        }
+
+        val (liveEntries, readError) = readLiveRoutingTable()
+        if (liveEntries != null && liveEntries.isNotEmpty()) {
+            val baseEntries = if (hasPendingRoutingRestore) {
+                loadRoutingSnapshot()
+            } else {
+                saveRoutingSnapshot(liveEntries)
+                liveEntries
+            }
+            val hostEntries = rewriteRoutingForHost(baseEntries)
+            val setResult = runCatching { sendRoutingTable(hostEntries) }
+            if (setResult.isSuccess) {
+                lastRoutingStatus = "NCI RF_SET_LISTEN_MODE_ROUTING OK (${hostEntries.size} entries)"
+                return
+            }
+            runCatching { sendRoutingTable(baseEntries) }
+            clearRoutingSnapshot()
+            val setErr = setResult.exceptionOrNull()?.message ?: "SET failed"
+            val fallbackStatus = tryOverrideRoutingTable("DH", "DH")
+            lastRoutingStatus = "OEM(${oemError ?: "n/a"}); NCI SET failed ($setErr); $fallbackStatus"
+            return
+        }
+
+        // On devices like Samsung SM-A5360 where RF_GET_LISTEN_MODE_ROUTING gets RSP OK without NTF,
+        // send a minimal DH routing table (Tech A -> DH, ISO-DEP -> DH) and restore via NfcService
+        // routing re-commit on deactivate().
+        val minimalDhEntries = listOf(
+            NciRoutingEntry(RoutingTypeProtocol.toByte(), byteArrayOf(NfceeDh, 0x39, ProtocolIsoDep)),
+            NciRoutingEntry(RoutingTypeTech.toByte(), byteArrayOf(NfceeDh, 0x39, TechNfcA)),
+        )
+        val minimalSetResult = runCatching { sendRoutingTable(minimalDhEntries) }
+        if (minimalSetResult.isSuccess) {
+            saveRoutingSnapshot(emptyList())
+            lastRoutingStatus = "NCI RF_SET_LISTEN_MODE_ROUTING OK (minimal DH; OEM: ${oemError ?: "n/a"})"
+            return
+        }
+
+        val fallbackStatus = tryOverrideRoutingTable("DH", "DH")
+        lastRoutingStatus = "OEM(${oemError ?: "n/a"}); ${readError ?: "NCI GET"}; " +
+            "NCI minimal SET(${minimalSetResult.exceptionOrNull()?.message}); $fallbackStatus"
+    }
+
+    private fun restoreRoutingIfNeeded() {
+        if (hasPendingRoutingRestore) {
+            val saved = loadRoutingSnapshot()
+            if (saved.isNotEmpty()) {
+                runCatching { sendRoutingTable(saved) }
+            }
+            clearRoutingSnapshot()
+        }
+        clearOverrideRoutingTable()
+        lastRoutingStatus = "restored"
+    }
+
+    private fun tryOemOverwriteRoutingTable(
+        protocol: Int,
+        technology: Int,
+        emptyAid: Int,
+        sc: Int,
+    ): Result<String> {
+        val nfcAdapter = adapter ?: return Result.failure(NfcEmulationException("no adapter"))
+        return runCatching {
+            val ext = findMethod(NfcAdapter::class.java, "getNfcOemExtension").invoke(nfcAdapter)
+                ?: throw NfcEmulationException("NfcOemExtension is null")
+            val fourArg = runCatching {
+                findMethod(
+                    ext.javaClass,
+                    "overwriteRoutingTable",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                )
+            }.getOrNull()
+            if (fourArg != null) {
+                fourArg.invoke(ext, protocol, technology, emptyAid, sc)
+                "NfcOemExtension.overwriteRoutingTable($protocol,$technology,$emptyAid,$sc) OK"
+            } else {
+                val threeArg = findMethod(
+                    ext.javaClass,
+                    "overwriteRoutingTable",
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                )
+                threeArg.invoke(ext, protocol, technology, emptyAid)
+                "NfcOemExtension.overwriteRoutingTable($protocol,$technology,$emptyAid) OK"
+            }
+        }
+    }
+
+    private fun restoreOemRouting() {
+        runCatching {
+            tryOemOverwriteRoutingTable(
+                protocol = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DEFAULT,
+                technology = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DEFAULT,
+                emptyAid = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_DEFAULT,
+                sc = CardEmulation.PROTOCOL_AND_TECHNOLOGY_ROUTE_UNSET,
+            )
+        }
+        preferences.edit().putBoolean(RawOemRoutingOverrideKey, false).commit()
+        lastRoutingStatus = "restored"
+    }
+
+    private fun triggerNfcServiceRoutingRecommit() {
+        val nfcAdapter = adapter ?: return
+        val committed = runCatching {
+            val ext = findMethod(NfcAdapter::class.java, "getNfcOemExtension").invoke(nfcAdapter) ?: return@runCatching false
+            findMethod(ext.javaClass, "forceRoutingTableCommit").invoke(ext)
+            true
+        }.getOrDefault(false)
+        if (committed) return
+
+        val fgActivity = pollingControl.currentActivity() ?: return
+        if (!fgActivity.hasWindowFocus()) return
+        runCatching {
+            val set = findMethod(
+                NfcAdapter::class.java,
+                "setDiscoveryTechnology",
+                Activity::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+            )
+            val reset = findMethod(NfcAdapter::class.java, "resetDiscoveryTechnology", Activity::class.java)
+            set.invoke(nfcAdapter, fgActivity, 0, 0)
+            reset.invoke(nfcAdapter, fgActivity)
+        }
+    }
+
+    private fun sendRoutingTable(entries: List<NciRoutingEntry>) {
+        buildSetRoutingPayloads(entries).forEach { payload ->
+            val rsp = transport.command(RfManagementGroup, RfSetListenModeRouting, payload)
+            val status = rsp.firstOrNull()?.toInt()?.and(0xFF)
+            if (status != 0) {
+                throw NfcEmulationException("RF_SET_LISTEN_MODE_ROUTING failed: 0x%02X".format(status ?: -1))
+            }
+        }
+    }
+
+    private fun tryOverrideRoutingTable(protocol: String?, technology: String?): String {
+        val nfcAdapter = adapter ?: return "overrideRoutingTable: no adapter"
+        val fgActivity = pollingControl.currentActivity()
+            ?: return "overrideRoutingTable: no foreground activity"
+        return runCatching {
+            val ce = CardEmulation.getInstance(nfcAdapter)
+            val method = findMethod(
+                ce.javaClass,
+                "overrideRoutingTable",
+                Activity::class.java,
+                String::class.java,
+                String::class.java,
+            )
+            method.invoke(ce, fgActivity, protocol, technology)
+            "CardEmulation.overrideRoutingTable($protocol, $technology) OK"
+        }.getOrElse { error ->
+            "overrideRoutingTable unavailable: ${error.cause?.message ?: error.message}"
+        }
+    }
+
+    private fun clearOverrideRoutingTable() {
+        val nfcAdapter = adapter ?: return
+        val fgActivity = pollingControl.currentActivity() ?: return
+        runCatching {
+            val ce = CardEmulation.getInstance(nfcAdapter)
+            runCatching {
+                findMethod(ce.javaClass, "recoverRoutingTable", Activity::class.java).invoke(ce, fgActivity)
+            }.onFailure {
+                findMethod(
+                    ce.javaClass,
+                    "overrideRoutingTable",
+                    Activity::class.java,
+                    String::class.java,
+                    String::class.java,
+                ).invoke(ce, fgActivity, null, null)
+            }
+        }
+    }
+
+    private fun saveRoutingSnapshot(entries: List<NciRoutingEntry>) {
+        val hex = encodeRoutingEntries(entries).toHex()
+        preferences.edit()
+            .putString(RawRoutingSnapshotKey, hex)
+            .putBoolean(RawRoutingRestorePendingKey, true)
+            .commit()
+    }
+
+    private fun loadRoutingSnapshot(): List<NciRoutingEntry> {
+        val hex = preferences.getString(RawRoutingSnapshotKey, null) ?: return emptyList()
+        return runCatching { decodeRoutingEntries(hex.hexToBytes()) }.getOrDefault(emptyList())
+    }
+
+    private fun clearRoutingSnapshot() {
+        preferences.edit()
+            .remove(RawRoutingSnapshotKey)
+            .putBoolean(RawRoutingRestorePendingKey, false)
+            .commit()
     }
 
     private fun setProfile(uid: ByteArray, params: NfcAParams) {
@@ -329,7 +692,17 @@ private class RawNciTransport(private val context: Context, private val adapter:
             findMethod(NfcAdapter::class.java, "unregisterNfcVendorNciCallback", callbackType)
         }.isSuccess
 
-    fun command(oid: Int, payload: ByteArray): ByteArray {
+    fun command(oid: Int, payload: ByteArray): ByteArray = command(CoreGroup, oid, payload)
+
+    fun command(gid: Int, oid: Int, payload: ByteArray): ByteArray =
+        commandWithNotifications(gid, oid, payload, ntfTimeoutMillis = 0L).first
+
+    fun commandWithNotifications(
+        gid: Int,
+        oid: Int,
+        payload: ByteArray,
+        ntfTimeoutMillis: Long = 800L,
+    ): Pair<ByteArray, List<ByteArray>> {
         val nfcAdapter = adapter ?: throw NfcEmulationException(context.getString(R.string.nfc_unavailable))
         try {
             val register = findMethod(
@@ -348,20 +721,34 @@ private class RawNciTransport(private val context: Context, private val adapter:
                 ByteArray::class.java,
             )
             val response = AtomicReference<ByteArray>()
-            val latch = CountDownLatch(1)
+            val notifications = Collections.synchronizedList(mutableListOf<ByteArray>())
+            val rspLatch = CountDownLatch(1)
+            val ntfDoneLatch = CountDownLatch(1)
             val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxy, method, args ->
                 when (method.name) {
                     "onVendorNciResponse" -> {
-                        val gid = args?.getOrNull(0) as? Int
-                        val responseOid = args?.getOrNull(1) as? Int
+                        val rGid = args?.getOrNull(0) as? Int
+                        val rOid = args?.getOrNull(1) as? Int
                         val bytes = args?.getOrNull(2) as? ByteArray
-                        if (gid == CoreGroup && responseOid == oid && bytes != null) {
+                        if (rGid == gid && rOid == oid && bytes != null) {
                             response.set(bytes.copyOf())
-                            latch.countDown()
+                            rspLatch.countDown()
                         }
                         null
                     }
-                    "onVendorNciNotification" -> null
+                    "onVendorNciNotification" -> {
+                        val nGid = args?.getOrNull(0) as? Int
+                        val nOid = args?.getOrNull(1) as? Int
+                        val bytes = args?.getOrNull(2) as? ByteArray
+                        if (nGid == gid && nOid == oid && bytes != null) {
+                            val copy = bytes.copyOf()
+                            notifications.add(copy)
+                            if (copy.firstOrNull()?.toInt()?.and(0xFF) == 0) {
+                                ntfDoneLatch.countDown()
+                            }
+                        }
+                        null
+                    }
                     "toString" -> "PixelCardEmulatorRawNciCallback"
                     "hashCode" -> System.identityHashCode(proxy)
                     "equals" -> proxy === args?.getOrNull(0)
@@ -374,17 +761,22 @@ private class RawNciTransport(private val context: Context, private val adapter:
                 val frameworkStatus = send.invoke(
                     nfcAdapter,
                     MessageTypeCommand,
-                    CoreGroup,
+                    gid,
                     oid,
                     payload,
                 ) as? Int
                 if (frameworkStatus != 0) {
                     throw NfcEmulationException(context.getString(R.string.raw_framework_rejected, frameworkStatus))
                 }
-                if (!latch.await(ResponseTimeoutSeconds, TimeUnit.SECONDS)) {
+                if (!rspLatch.await(ResponseTimeoutSeconds, TimeUnit.SECONDS)) {
                     throw NfcEmulationException(context.getString(R.string.raw_timeout))
                 }
-                return response.get() ?: throw NfcEmulationException(context.getString(R.string.raw_no_response))
+                val rspBytes = response.get() ?: throw NfcEmulationException(context.getString(R.string.raw_no_response))
+                if (ntfTimeoutMillis > 0L && rspBytes.firstOrNull()?.toInt()?.and(0xFF) == 0) {
+                    ntfDoneLatch.await(ntfTimeoutMillis, TimeUnit.MILLISECONDS)
+                }
+                val ntfSnapshot = synchronized(notifications) { notifications.toList() }
+                return rspBytes to ntfSnapshot
             } finally {
                 runCatching { unregister.invoke(nfcAdapter, callback) }
             }
@@ -402,6 +794,8 @@ internal class PollingControl(private val context: Context, private val adapter:
     fun setActivity(value: Activity?) {
         activity = WeakReference(value)
     }
+
+    fun currentActivity(): Activity? = activity.get()
 
     fun <T> withPaused(minimumPauseMillis: Long = 0, block: () -> T): T =
         runPaused(pause(), minimumPauseMillis, block)

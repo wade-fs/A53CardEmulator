@@ -155,4 +155,9 @@
     <string name="refresh">刷新</string>
     <string name="copy_report">复制</string>
     <string name="close">关闭</string>
+    <string name="route_to_host_mode">将 NFC-A 路由到主机（绕过 eSE）</string>
+    <string name="mifare_all_empty">MIFARE Classic（%1$d B，%2$d 扇区）：默认密钥，所有数据块为空</string>
+    <string name="mifare_summary">MIFARE Classic（%1$d B，%2$d 扇区）：非空扇区 [%3$s]，加密/自定义密钥：%4$d 个</string>
+    <string name="mifare_none">无</string>
+    <string name="mifare_scan_interrupted">（读完扇区前卡片已移开，请贴稳约 0.5 秒再试。）</string>
 </resources>

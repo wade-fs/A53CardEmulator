@@ -13,6 +13,7 @@ private const val CoordinatorPreferences = "nfc_emulation_state"
 private const val ActiveBackendKey = "active_backend"
 private const val ExperimentalFingerprintKey = "experimental_raw_fingerprint"
 private const val ForceRawKey = "force_raw"
+private const val RouteToHostKey = "route_to_host"
 private const val RestartDiscoveryAfterSwitchKey = "restart_discovery_after_switch"
 internal const val NfcFieldResetDelayMillis = 250L
 
@@ -34,6 +35,12 @@ data class NfcDiagnosticsSnapshot(
     val defaultParams: NfcAParams,
     val controllerParams: Map<Int, ByteArray>?,
     val controllerError: String?,
+    val routeToHost: Boolean,
+    val lastRoutingStatus: String?,
+    val routingEntries: List<NciRoutingEntry>?,
+    val routingError: String?,
+    val overrideRoutingApiAvailable: Boolean,
+    val oemRoutingInfo: String?,
 )
 
 /** Android 15+'s system-service implementation of NFC-A identity emulation. */
@@ -160,7 +167,7 @@ private class OemNfcCardEmulator(
 class NfcEmulationCoordinator(private val context: Context) {
     private val preferences = context.getSharedPreferences(CoordinatorPreferences, Context.MODE_PRIVATE)
     private val oem = OemNfcCardEmulator(context) { restartDiscoveryAfterSwitch }
-    private val raw = RawNciCardEmulator(context) { restartDiscoveryAfterSwitch }
+    private val raw = RawNciCardEmulator(context, { restartDiscoveryAfterSwitch }, { routeToHost })
 
     val isSupported: Boolean
         get() = oem.isSupported || raw.isSupported
@@ -173,6 +180,14 @@ class NfcEmulationCoordinator(private val context: Context) {
         set(value) {
             check(preferences.edit().putBoolean(ForceRawKey, value).commit()) {
                 "Could not save raw NFC preference"
+            }
+        }
+
+    var routeToHost: Boolean
+        get() = preferences.getBoolean(RouteToHostKey, Build.MANUFACTURER.equals("samsung", ignoreCase = true))
+        set(value) {
+            check(preferences.edit().putBoolean(RouteToHostKey, value).commit()) {
+                "Could not save host routing preference"
             }
         }
 
@@ -239,6 +254,7 @@ class NfcEmulationCoordinator(private val context: Context) {
     fun readDiagnostics(): NfcDiagnosticsSnapshot {
         val adapter = context.getSystemService(NfcManager::class.java)?.defaultAdapter
         val (controllerParams, controllerError) = raw.readLiveConfig()
+        val (routingEntries, routingError) = raw.readLiveRoutingTable()
         return NfcDiagnosticsSnapshot(
             manufacturer = Build.MANUFACTURER,
             model = Build.MODEL,
@@ -251,6 +267,12 @@ class NfcEmulationCoordinator(private val context: Context) {
             defaultParams = RawNfcDeviceCatalog.defaultParams,
             controllerParams = controllerParams,
             controllerError = controllerError,
+            routeToHost = routeToHost,
+            lastRoutingStatus = raw.lastRoutingStatus,
+            routingEntries = routingEntries,
+            routingError = routingError,
+            overrideRoutingApiAvailable = raw.isOverrideRoutingApiAvailable(),
+            oemRoutingInfo = raw.inspectOemRoutingDiagnostics(),
         )
     }
 

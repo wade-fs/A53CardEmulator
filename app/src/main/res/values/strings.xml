@@ -160,4 +160,9 @@
     <string name="refresh">Refresh</string>
     <string name="copy_report">Copy</string>
     <string name="close">Close</string>
+    <string name="route_to_host_mode">Route NFC-A to host (bypass eSE)</string>
+    <string name="mifare_all_empty">MIFARE Classic (%1$d B, %2$d sectors): default keys, all data blocks empty</string>
+    <string name="mifare_summary">MIFARE Classic (%1$d B, %2$d sectors): non-empty sectors [%3$s], locked/custom-key: %4$d</string>
+    <string name="mifare_none">none</string>
+    <string name="mifare_scan_interrupted">(Card moved away before full sector read finished; hold steady ~0.5s to re-check.)</string>
 </resources>

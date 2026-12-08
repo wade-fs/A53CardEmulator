@@ -32,12 +32,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -96,8 +98,11 @@ fun CardListScreen(
     onToggleDefault: (String) -> Unit,
     onAddCard: () -> Unit,
     onEditCard: (String) -> Unit,
+    onDeleteCard: (String) -> Unit = {},
     forceRaw: Boolean = false,
     onToggleForceRaw: () -> Unit = {},
+    routeToHost: Boolean = false,
+    onToggleRouteToHost: () -> Unit = {},
     restartDiscoveryAfterSwitch: Boolean = true,
     onToggleRestartDiscoveryAfterSwitch: () -> Unit = {},
     language: AppLanguage = AppLanguage.SystemDefault,
@@ -114,6 +119,7 @@ fun CardListScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     // The card whose swipe menu is open. Held here so that opening one closes any other.
     var swipedCardId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteCard by remember { mutableStateOf<SavedCard?>(null) }
     var appMenuOpen by remember { mutableStateOf(false) }
     var languageDialogOpen by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
@@ -175,6 +181,21 @@ fun CardListScreen(
                                         },
                                         trailingIcon = {
                                             if (forceRaw) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = stringResource(R.string.enabled),
+                                                )
+                                            }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.route_to_host_mode)) },
+                                        onClick = {
+                                            appMenuOpen = false
+                                            onToggleRouteToHost()
+                                        },
+                                        trailingIcon = {
+                                            if (routeToHost) {
                                                 Icon(
                                                     Icons.Rounded.Check,
                                                     contentDescription = stringResource(R.string.enabled),
@@ -280,6 +301,7 @@ fun CardListScreen(
                         onToggleActive = { onToggleActive(card.id) },
                         onToggleDefault = { onToggleDefault(card.id) },
                         onEdit = { onEditCard(card.id) },
+                        onDelete = { pendingDeleteCard = card },
                         swipeActionsEnabled = managementEnabled,
                         modifier = Modifier.animateItem(),
                     )
@@ -296,6 +318,34 @@ fun CardListScreen(
                 onLanguageSelected(it)
             },
             onDismiss = { languageDialogOpen = false },
+        )
+    }
+
+    pendingDeleteCard?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCard = null },
+            title = { Text(stringResource(R.string.delete_card_title, target.name)) },
+            text = { Text(stringResource(R.string.delete_card_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteCard = null
+                        onDeleteCard(target.id)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.delete))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteCard = null },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 }
@@ -408,11 +458,13 @@ private fun CardRow(
     onToggleActive: () -> Unit,
     onToggleDefault: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     swipeActionsEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     val colorScheme = MaterialTheme.colorScheme
+    var cardMenuOpen by remember { mutableStateOf(false) }
 
     val swipeWidthPx = with(LocalDensity.current) { SwipeMenuWidth.toPx() }
     val swipe = remember(swipeWidthPx) {
@@ -528,14 +580,83 @@ private fun CardRow(
                 }
             },
             trailingContent = {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 3.dp,
-                    )
-                } else {
-                    AnimatedVisibility(active, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                        Text(stringResource(R.string.active), style = MaterialTheme.typography.labelLarge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 3.dp,
+                        )
+                    } else {
+                        AnimatedVisibility(active, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                            Text(stringResource(R.string.active), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    if (swipeActionsEnabled) {
+                        Box {
+                            IconButton(
+                                onClick = {
+                                    onSwipeMenuOpenChange(false)
+                                    cardMenuOpen = true
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.more_options),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = cardMenuOpen,
+                                onDismissRequest = { cardMenuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.default_card)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (isDefault) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = stringResource(R.string.enabled),
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        cardMenuOpen = false
+                                        onToggleDefault()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.edit)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    onClick = {
+                                        cardMenuOpen = false
+                                        onEdit()
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(R.string.delete),
+                                            color = colorScheme.error,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = null,
+                                            tint = colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        cardMenuOpen = false
+                                        onDelete()
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -553,7 +674,12 @@ private fun CardRow(
                 selectedSupportingContentColor = colorScheme.onPrimaryContainer,
                 selectedTrailingContentColor = colorScheme.onPrimaryContainer,
             ),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = if (swipeActionsEnabled) 8.dp else 20.dp,
+                top = 16.dp,
+                bottom = 16.dp,
+            ),
         ) {
             Text(
                 text = card.name,

@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.nfc.NfcAdapter
 import android.nfc.NfcManager
+import android.nfc.Tag
+import android.nfc.tech.MifareClassic
 import android.nfc.tech.NfcA
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -102,6 +104,15 @@ private const val NfcACascadeTag: Byte = 0x88.toByte()
 /** Keeps the form from stretching across unfolded or landscape screens. */
 private val FormMaxWidth = 560.dp
 
+private data class MifareInspection(
+    val sizeBytes: Int,
+    val sectorCount: Int,
+    val readableSectors: Int,
+    val lockedSectors: Int,
+    val nonEmptySectors: List<Int>,
+    val interrupted: Boolean,
+)
+
 /** Metadata captured from a physical NFC-A tag during scanning. */
 private data class ScannedTagInfo(
     val uidHex: String,
@@ -109,6 +120,7 @@ private data class ScannedTagInfo(
     val sakHex: String?,
     val techs: String,
     val derivedParams: NfcAParams?,
+    val mifare: MifareInspection? = null,
 )
 
 /** Adds a new card when [card] is null; otherwise shows that saved card so it can be changed or deleted. */
@@ -546,6 +558,7 @@ private fun NfcUidReader(
                 sakHex = sak?.let { "%02X".format(it.toInt() and 0xFF) },
                 techs = techs,
                 derivedParams = derivedParams,
+                mifare = if (uid.size in SupportedUidSizes) inspectMifareClassic(tag) else null,
             )
             activity.runOnUiThread {
                 if (uid.size in SupportedUidSizes) onTagRead(info) else onError(invalidUidMessage)
@@ -561,6 +574,63 @@ private fun NfcUidReader(
         )
         onDispose { runCatching { adapter.disableReaderMode(activity) } }
     }
+}
+
+private fun inspectMifareClassic(tag: Tag): MifareInspection? {
+    val mfc = runCatching { MifareClassic.get(tag) }.getOrNull() ?: return null
+    val knownKeys = listOf(
+        MifareClassic.KEY_DEFAULT,
+        MifareClassic.KEY_MIFARE_APPLICATION_DIRECTORY,
+        MifareClassic.KEY_NFC_FORUM,
+        ByteArray(6) { 0x00 },
+    )
+    var readableSectors = 0
+    var lockedSectors = 0
+    val nonEmptySectors = mutableListOf<Int>()
+    var interrupted = false
+
+    try {
+        mfc.connect()
+        for (sector in 0 until mfc.sectorCount) {
+            val authenticated = knownKeys.any { key ->
+                runCatching { mfc.authenticateSectorWithKeyA(sector, key) }.getOrDefault(false)
+            } || knownKeys.any { key ->
+                runCatching { mfc.authenticateSectorWithKeyB(sector, key) }.getOrDefault(false)
+            }
+            if (!authenticated) {
+                lockedSectors++
+                continue
+            }
+            readableSectors++
+            val firstBlock = mfc.sectorToBlock(sector)
+            val blockCount = mfc.getBlockCountInSector(sector)
+            var hasNonZeroData = false
+            for (offset in 0 until blockCount - 1) {
+                if (sector == 0 && offset == 0) continue
+                val blockBytes = mfc.readBlock(firstBlock + offset)
+                if (blockBytes.any { it != 0.toByte() }) {
+                    hasNonZeroData = true
+                    break
+                }
+            }
+            if (hasNonZeroData) {
+                nonEmptySectors.add(sector)
+            }
+        }
+    } catch (_: Throwable) {
+        interrupted = true
+    } finally {
+        runCatching { mfc.close() }
+    }
+
+    return MifareInspection(
+        sizeBytes = mfc.size,
+        sectorCount = mfc.sectorCount,
+        readableSectors = readableSectors,
+        lockedSectors = lockedSectors,
+        nonEmptySectors = nonEmptySectors,
+        interrupted = interrupted,
+    )
 }
 
 @Composable
@@ -591,6 +661,40 @@ private fun ScannedTagCard(
                 ),
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             )
+            info.mifare?.let { mifare ->
+                val text = if (!mifare.interrupted &&
+                    mifare.lockedSectors == 0 &&
+                    mifare.nonEmptySectors.isEmpty()
+                ) {
+                    stringResource(R.string.mifare_all_empty, mifare.sizeBytes, mifare.sectorCount)
+                } else {
+                    val sectorList = mifare.nonEmptySectors.joinToString(", ")
+                        .ifBlank { stringResource(R.string.mifare_none) }
+                    stringResource(
+                        R.string.mifare_summary,
+                        mifare.sizeBytes,
+                        mifare.sectorCount,
+                        sectorList,
+                        mifare.lockedSectors,
+                    )
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (mifare.nonEmptySectors.isNotEmpty() || mifare.lockedSectors > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+                if (mifare.interrupted) {
+                    Text(
+                        text = stringResource(R.string.mifare_scan_interrupted),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (info.uidHex.length == 8 && info.uidHex.startsWith("08")) {
                 Text(
                     text = stringResource(R.string.random_uid_warning),
