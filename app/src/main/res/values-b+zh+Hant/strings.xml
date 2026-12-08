@@ -1,0 +1,158 @@
+<resources>
+    <string name="app_name">卡片模擬器</string>
+
+    <!-- Card list -->
+    <string name="cards">卡片</string>
+    <string name="add_card">新增卡片</string>
+    <string name="active">已啟用</string>
+    <string name="default_card">預設</string>
+    <string name="edit">編輯</string>
+    <string name="card_tip">點一下 + 新增卡片</string>
+
+    <!-- Add or edit card -->
+    <string name="back">返回</string>
+    <string name="edit_card">編輯卡片</string>
+    <string name="save">儲存</string>
+    <string name="show_uid">顯示 UID</string>
+    <string name="hide_uid">隱藏 UID</string>
+    <string name="generate_random_uid">隨機產生卡號</string>
+    <string name="delete_card">刪除卡片</string>
+    <string name="delete_card_title">刪除「%1$s」？</string>
+    <string name="delete_card_message">這將會從清單中移除此卡片。</string>
+    <string name="delete">刪除</string>
+    <string name="cancel">取消</string>
+    <string name="name">名稱</string>
+    <string name="scan_card">掃描卡片</string>
+    <plurals name="bytes">
+        <item quantity="other">%d 位元組</item>
+    </plurals>
+    <string name="uid_hex">UID（十六進位）</string>
+    <!-- The quantity is the UID size (%2$d), not the progress so far. -->
+    <plurals name="uid_progress">
+        <item quantity="other">%1$d / %2$d 位元組</item>
+    </plurals>
+    <string name="scan_instruction">請將卡片貼近手機背面。</string>
+    <string name="nfc_unavailable">此裝置不支援 NFC。</string>
+    <string name="nfc_disabled">請開啟 NFC 以掃描卡片。</string>
+    <string name="unsupported_uid_length">僅支援 4、7 或 10 位元組的 NFC-A UID。</string>
+    <string name="permission_required">設定權限</string>
+    <string name="permission_explanation">UID 模擬需要修改 NFC 控制器設定，因此需授予一次開發人員權限。請選擇以下任一方式。本應用程式僅模擬 UID，不模擬卡片資料。</string>
+    <string name="grant_with_shizuku">透過 Shizuku 授權</string>
+    <string name="grant_with_wireless_debugging">透過無線偵錯授權</string>
+    <string name="computer_adb_explanation">也可以在電腦上執行：\n%1$s</string>
+    <string name="copy_command">複製指令</string>
+    <string name="shizuku_grant_in_progress">正在等待 Shizuku…</string>
+    <string name="shizuku_not_running">請先安裝並啟動 Shizuku，然後再試一次。</string>
+    <string name="shizuku_too_old">Shizuku 版本過舊，請更新後再試一次。</string>
+    <string name="shizuku_permission_denied">Shizuku 授權已被拒絕。請在 Shizuku 中允許本應用程式後再試一次。</string>
+    <string name="shizuku_missing_privilege">目前執行中的 Shizuku 服務無法授予安全設定權限。</string>
+    <string name="shizuku_grant_failed">Shizuku 未能授予權限。</string>
+    <string name="wireless_permissions_denied">在本機使用無線偵錯配對需要通知與鄰近裝置權限。</string>
+    <string name="wireless_debugging_channel">無線偵錯設定</string>
+    <string name="wireless_debugging_channel_description">透過本機 ADB 配對授予 NFC 模擬權限</string>
+    <string name="wireless_notification_title">設定無線偵錯</string>
+    <string name="wireless_notification_instructions">在「開發人員選項」中開啟「無線偵錯」，選擇「使用配對碼配對裝置」，然後在此通知中輸入六位數配對碼。</string>
+    <string name="wireless_enter_pairing_code">輸入配對碼</string>
+    <string name="wireless_pairing_code_hint">六位數配對碼</string>
+    <string name="wireless_pairing_code_invalid">請輸入 Android 顯示的六位數配對碼。</string>
+    <string name="wireless_pairing_in_progress">正在配對並授予權限…</string>
+    <string name="wireless_service_not_found">找不到無線偵錯服務。請保持配對碼視窗開啟並再試一次。</string>
+    <string name="wireless_connect_failed">配對成功，但無法連線至無線偵錯。</string>
+    <string name="wireless_command_timeout">無線偵錯未能完成權限指令。</string>
+    <string name="wireless_grant_failed">無線偵錯未能授予權限。</string>
+    <string name="wireless_grant_succeeded">權限已授予，請返回卡片模擬器。</string>
+    <string name="wireless_grant_succeeded_title">權限已授予</string>
+    <string name="wireless_grant_failed_title">無線偵錯設定失敗</string>
+    <string name="nfc_operation_failed">NFC 操作失敗</string>
+    <string name="ok">確定</string>
+    <string name="experimental_raw_title">實驗性 NFC 存取</string>
+    <string name="experimental_raw_message">此裝置上不提供官方 UID 模擬介面。備用方案會直接寫入 NFC 控制器參數。停用卡片或應用程式重新啟動時，將還原已儲存的快照，但此韌體尚未經過驗證。此次同意僅適用於目前的韌體版本。</string>
+    <string name="continue_action">繼續</string>
+    <string name="more_options">更多選項</string>
+    <string name="automatic_card_picker">讀卡時彈出選卡</string>
+    <string name="raw_nci_mode">原始 NCI 模式</string>
+    <string name="brief_disconnect_on_card_switch">切卡時中斷 NFC 250 ms</string>
+    <string name="no_active_card">未啟用卡片</string>
+    <string name="enabled">已啟用</string>
+    <string name="set_up">設定</string>
+    <string name="language">語言</string>
+    <string name="language_system_default">跟隨系統</string>
+    <string name="star_on_github">在 GitHub 上點個 Star</string>
+
+    <!-- Banner at the top of the card list when GitHub has a newer release -->
+    <string name="update_available">發現新版本 %1$s</string>
+    <string name="download">下載</string>
+    <string name="skip_this_version">略過此版本</string>
+
+    <!-- Emulation status and errors shown in the list and in dialogs -->
+    <string name="status_activating">正在啟用 %1$s…</string>
+    <string name="status_restoring">正在還原 NFC 預設設定…</string>
+    <string name="status_recovering">重新啟動後正在還原 NFC…</string>
+    <string name="uid_emulation_unsupported">此 NFC 系統不支援 UID 模擬。</string>
+    <string name="nfc_turn_on_to_activate">啟用卡片前請先開啟 NFC。</string>
+    <string name="controller_rejected_profile">NFC 控制器拒絕了此卡片設定檔。</string>
+    <string name="controller_no_uid_emulation">此 NFC 控制器不支援 UID 模擬。</string>
+    <string name="raw_consent_required">此韌體尚未獲准使用原始 NFC 存取。</string>
+    <string name="recovery_route_save_failed">無法儲存 NFC 還原路徑。</string>
+    <string name="recovery_route_clear_failed">無法清除 NFC 還原路徑。</string>
+    <string name="oem_extension_unavailable">NFC 廠商擴充功能無法使用。</string>
+    <string name="oem_service_rejected">NFC 系統服務拒絕了該請求。</string>
+    <string name="oem_service_no_status">NFC 系統服務未傳回狀態。</string>
+    <string name="oem_unknown_status">未知的 NFC 廠商狀態碼 %1$d。</string>
+
+    <!-- Raw NCI errors, shown when the NFC controller is driven directly -->
+    <string name="raw_snapshot_incomplete">已儲存的 NFC 快照不完整。</string>
+    <string name="raw_snapshot_save_failed">無法儲存 NFC 還原快照。</string>
+    <string name="raw_snapshot_clear_failed">無法清除 NFC 還原快照。</string>
+    <string name="raw_snapshot_parameters_missing">無法取得 NFC 參數快照：%1$s。</string>
+    <string name="raw_uid_not_retained">NFC 控制器未保留 UID。</string>
+    <string name="raw_uid_overwritten_after_resume">恢復輪詢後，NFC 控制器覆寫了 UID。</string>
+    <string name="raw_uid_overwritten_after_replay">重新寫入參數後，NFC 控制器覆寫了 UID。</string>
+    <string name="raw_uid_not_restored">NFC 控制器未能還原原始 UID。</string>
+    <string name="raw_original_uid_lost_after_resume">恢復輪詢後，原始 UID 遺失。</string>
+    <string name="raw_original_uid_not_retained_after_replay">重新寫入還原參數後，未保留原始 UID。</string>
+    <string name="raw_uid_only_not_retained">僅 UID 的設定未被保留。</string>
+    <string name="raw_set_config_empty">NFC 控制器傳回了空的 SET_CONFIG 回應。</string>
+    <string name="raw_set_config_failed">NFC SET_CONFIG 失敗，狀態碼 0x%1$02X（%2$s）。</string>
+    <string name="raw_unknown_parameters">未知參數</string>
+    <string name="raw_get_config_malformed">NFC GET_CONFIG 回應格式錯誤。</string>
+    <string name="raw_get_config_failed">NFC GET_CONFIG 失敗，狀態碼 0x%1$02X。</string>
+    <string name="raw_config_truncated">NFC 設定資料不完整。</string>
+    <string name="raw_parameter_truncated">NFC 參數 0x%1$02X 資料不完整。</string>
+    <string name="raw_framework_rejected">NFC 系統架構拒絕了該指令，狀態碼 %1$d。</string>
+    <string name="raw_timeout">等待 NFC 控制器回應逾時。</string>
+    <string name="raw_no_response">NFC 控制器未傳回回應。</string>
+    <string name="raw_communication_failed">原始 NFC 通訊失敗。</string>
+    <string name="raw_no_pause_api">此裝置沒有可安全使用的輪詢暫停介面。</string>
+    <string name="raw_foreground_activity_required">原始 NFC 存取需要前景介面。</string>
+    <string name="raw_app_not_foreground">原始 NFC 存取需要應用程式位於前景。</string>
+    <string name="raw_polling_state_failed">NFC 輪詢狀態切換失敗，狀態碼 %1$d。</string>
+
+    <!-- Emulation profiles and diagnostics -->
+    <string name="emulation_profile">模擬設定檔</string>
+    <string name="profile_auto">自動（裝置預設）</string>
+    <string name="profile_mifare_1k">MIFARE Classic 1K (SAK 08)</string>
+    <string name="profile_mifare_4k">MIFARE Classic 4K (SAK 18)</string>
+    <string name="profile_minimal">精簡 / Pixel (SAK 00)</string>
+    <string name="profile_type_4a">標準 ISO-DEP Type 4A (SAK 20)</string>
+    <string name="profile_cts_type_4a">CTS Type-4A (SAK 20)</string>
+    <string name="profile_uid_only">僅寫入 UID（原始 NCI）</string>
+    <string name="profile_custom">自訂射頻參數</string>
+    <string name="emulation_profile_uid_only_summary">僅寫入 LA_NFCID1，保留控制器原有射頻參數</string>
+    <string name="reverse_uid_bytes">反轉位元組順序</string>
+    <string name="scanned_card_info">掃描到的卡片資訊</string>
+    <string name="scanned_atqa_sak_tech">ATQA：%1$s · SAK：%2$s\n技術類型：%3$s</string>
+    <string name="apply_scanned_params">套用掃描到的 ATQA/SAK</string>
+    <string name="random_uid_warning">提示：以 08 開頭的 4 位元組 UID 通常是隨機卡號，建議多掃兩次確認是否固定不變。</string>
+    <string name="custom_sdd_label">SDD (0x30)</string>
+    <string name="custom_cfg_label">CFG (0x31)</string>
+    <string name="custom_sak_label">SAK (0x32)</string>
+    <string name="custom_rats_label">RATS (0x58)</string>
+    <string name="custom_params_hint">請為每個暫存器輸入 2 位十六進位數（如 04、00、08、00）。</string>
+    <string name="uid_only_requires_raw_nci">「僅寫入 UID」設定檔需要裝置支援原始 NCI 模式。</string>
+    <string name="nfc_diagnostics">NFC 控制器診斷</string>
+    <string name="nfc_diagnostics_loading">正在讀取即時 NFC 控制器暫存器…</string>
+    <string name="refresh">重新整理</string>
+    <string name="copy_report">複製</string>
+    <string name="close">關閉</string>
+</resources>

@@ -22,11 +22,25 @@ class CardStore(context: Context) {
                 val item = array.getJSONObject(index)
                 val uid = Base64.decode(item.getString("uid"), Base64.NO_WRAP)
                 if (uid.size in SupportedUidSizes) {
+                    val preset = EmulationProfilePreset.fromStorageId(item.optString("profile", ""))
+                    val customObj = item.optJSONObject("customParams")
+                    val customParams = customObj?.let { obj ->
+                        val sdd = obj.optString("sdd", "").parseHexByteOrNull()
+                        val cfg = obj.optString("cfg", "").parseHexByteOrNull()
+                        val sak = obj.optString("sak", "").parseHexByteOrNull()
+                        val rats = obj.optString("rats", "").parseHexByteOrNull()
+                        if (sdd != null && cfg != null && sak != null && rats != null) {
+                            NfcAParams(sdd, cfg, sak, rats)
+                        } else {
+                            null
+                        }
+                    }
                     add(
                         SavedCard(
                             id = item.getString("id"),
                             name = item.getString("name"),
                             uid = uid.toHex(),
+                            emulationConfig = CardEmulationConfig(preset, customParams),
                         ),
                     )
                 }
@@ -37,12 +51,24 @@ class CardStore(context: Context) {
     fun saveCards(cards: List<SavedCard>) {
         val array = JSONArray().apply {
             cards.forEach { card ->
-                put(
-                    JSONObject()
-                        .put("id", card.id)
-                        .put("name", card.name)
-                        .put("uid", Base64.encodeToString(card.uid.hexToBytes(), Base64.NO_WRAP)),
-                )
+                val obj = JSONObject()
+                    .put("id", card.id)
+                    .put("name", card.name)
+                    .put("uid", Base64.encodeToString(card.uid.hexToBytes(), Base64.NO_WRAP))
+                if (card.emulationConfig.preset != EmulationProfilePreset.Auto) {
+                    obj.put("profile", card.emulationConfig.preset.storageId)
+                }
+                card.emulationConfig.customParams?.let { params ->
+                    obj.put(
+                        "customParams",
+                        JSONObject()
+                            .put("sdd", params.bitFrameSdd.toHexByte())
+                            .put("cfg", params.platformConfig.toHexByte())
+                            .put("sak", params.selInfo.toHexByte())
+                            .put("rats", params.rats.toHexByte()),
+                    )
+                }
+                put(obj)
             }
         }
         check(preferences.edit().putString(CardsKey, array.toString()).commit()) {

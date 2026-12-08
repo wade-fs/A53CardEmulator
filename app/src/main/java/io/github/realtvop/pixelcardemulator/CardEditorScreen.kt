@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.nfc.NfcAdapter
 import android.nfc.NfcManager
+import android.nfc.tech.NfcA
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -47,7 +50,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -96,12 +102,21 @@ private const val NfcACascadeTag: Byte = 0x88.toByte()
 /** Keeps the form from stretching across unfolded or landscape screens. */
 private val FormMaxWidth = 560.dp
 
+/** Metadata captured from a physical NFC-A tag during scanning. */
+private data class ScannedTagInfo(
+    val uidHex: String,
+    val atqaHex: String?,
+    val sakHex: String?,
+    val techs: String,
+    val derivedParams: NfcAParams?,
+)
+
 /** Adds a new card when [card] is null; otherwise shows that saved card so it can be changed or deleted. */
 @Composable
 fun CardEditorScreen(
     card: SavedCard?,
     onBack: () -> Unit,
-    onSave: (name: String, uid: String) -> Unit,
+    onSave: (name: String, uid: String, emulationConfig: CardEmulationConfig) -> Unit,
     onDelete: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -117,15 +132,54 @@ fun CardEditorScreen(
     var scanning by rememberSaveable { mutableStateOf(false) }
     var scanError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+    var scannedInfo by remember { mutableStateOf<ScannedTagInfo?>(null) }
+
+    val initialConfig = card?.emulationConfig ?: CardEmulationConfig()
+    val defaultParams = remember { RawNfcDeviceCatalog.defaultParams }
+    val initialCustom = initialConfig.customParams ?: defaultParams
+    var selectedPreset by rememberSaveable { mutableStateOf(initialConfig.preset) }
+    var profileDialogOpen by rememberSaveable { mutableStateOf(false) }
+    val customSdd = rememberTextFieldState(initialCustom.bitFrameSdd.toHexByte())
+    val customCfg = rememberTextFieldState(initialCustom.platformConfig.toHexByte())
+    val customSak = rememberTextFieldState(initialCustom.selInfo.toHexByte())
+    val customRats = rememberTextFieldState(initialCustom.rats.toHexByte())
+
+    val parsedCustomParams = run {
+        val sdd = customSdd.text.toString().parseHexByteOrNull()
+        val cfg = customCfg.text.toString().parseHexByteOrNull()
+        val sak = customSak.text.toString().parseHexByteOrNull()
+        val rats = customRats.text.toString().parseHexByteOrNull()
+        if (sdd != null && cfg != null && sak != null && rats != null) {
+            NfcAParams(sdd, cfg, sak, rats)
+        } else {
+            null
+        }
+    }
+    val emulationConfig = CardEmulationConfig(
+        preset = selectedPreset,
+        customParams = if (selectedPreset == EmulationProfilePreset.Custom) {
+            parsedCustomParams
+        } else {
+            initialConfig.customParams
+        },
+    )
+    val profileValid = selectedPreset != EmulationProfilePreset.Custom || parsedCustomParams != null
 
     // Null until the UID has as many bytes as the chosen size.
     val uid = typedUid.text.toString().takeIf { it.length == uidSize * 2 }
 
     NfcUidReader(
         enabled = scanning,
-        onUid = { uidHex ->
-            uidSize = uidHex.length / 2
-            typedUid.edit { replace(0, length, uidHex) }
+        onTagRead = { info ->
+            uidSize = info.uidHex.length / 2
+            typedUid.edit { replace(0, length, info.uidHex) }
+            scannedInfo = info
+            info.derivedParams?.let { params ->
+                customSdd.setTextAndPlaceCursorAtEnd(params.bitFrameSdd.toHexByte())
+                customCfg.setTextAndPlaceCursorAtEnd(params.platformConfig.toHexByte())
+                customSak.setTextAndPlaceCursorAtEnd(params.selInfo.toHexByte())
+                customRats.setTextAndPlaceCursorAtEnd(params.rats.toHexByte())
+            }
             // The filled-in form is the result, so the dialog closes on its own.
             scanning = false
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -169,13 +223,13 @@ fun CardEditorScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Button(
-                    onClick = { uid?.let { onSave(name.text.toString().trim(), it) } },
+                    onClick = { uid?.let { onSave(name.text.toString().trim(), it, emulationConfig) } },
                     shapes = ButtonDefaults.shapesFor(height),
                     modifier = Modifier
                         .widthIn(max = FormMaxWidth)
                         .fillMaxWidth()
                         .heightIn(min = height),
-                    enabled = name.text.isNotBlank() && uid != null,
+                    enabled = name.text.isNotBlank() && uid != null && profileValid,
                     contentPadding = ButtonDefaults.contentPaddingFor(height),
                 ) {
                     Text(
@@ -275,22 +329,72 @@ fun CardEditorScreen(
                     interactionSource = uidInteraction,
                 )
 
-                Spacer(Modifier.height(16.dp))
-                FilledTonalButton(
-                    onClick = {
-                        scanError = null
-                        scanning = true
-                    },
-                    shapes = ButtonDefaults.shapes(),
+                Spacer(Modifier.height(12.dp))
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        painterResource(R.drawable.ic_contactless),
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize),
+                    FilledTonalButton(
+                        onClick = {
+                            scanError = null
+                            scanning = true
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_contactless),
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize),
+                        )
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text(stringResource(R.string.scan_card), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            uid?.let {
+                                typedUid.setTextAndPlaceCursorAtEnd(it.reverseHexBytes())
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            }
+                        },
+                        enabled = uidShown && uid != null,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.reverse_uid_bytes), maxLines = 1)
+                    }
+                }
+
+                scannedInfo?.let { info ->
+                    Spacer(Modifier.height(12.dp))
+                    ScannedTagCard(
+                        info = info,
+                        onApplyParams = { params ->
+                            customSdd.setTextAndPlaceCursorAtEnd(params.bitFrameSdd.toHexByte())
+                            customCfg.setTextAndPlaceCursorAtEnd(params.platformConfig.toHexByte())
+                            customSak.setTextAndPlaceCursorAtEnd(params.selInfo.toHexByte())
+                            customRats.setTextAndPlaceCursorAtEnd(params.rats.toHexByte())
+                            selectedPreset = EmulationProfilePreset.Custom
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        },
                     )
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.scan_card))
+                }
+
+                Spacer(Modifier.height(20.dp))
+                EmulationProfileSection(
+                    preset = selectedPreset,
+                    defaultParams = defaultParams,
+                    customParams = parsedCustomParams,
+                    onOpenPicker = { profileDialogOpen = true },
+                )
+
+                if (selectedPreset == EmulationProfilePreset.Custom) {
+                    Spacer(Modifier.height(12.dp))
+                    CustomParamsEditor(
+                        sdd = customSdd,
+                        cfg = customCfg,
+                        sak = customSak,
+                        rats = customRats,
+                    )
                 }
             }
         }
@@ -298,6 +402,18 @@ fun CardEditorScreen(
 
     if (scanning) {
         ScanDialog(error = scanError, onDismiss = { scanning = false })
+    }
+
+    if (profileDialogOpen) {
+        ProfilePickerDialog(
+            selected = selectedPreset,
+            defaultParams = defaultParams,
+            onSelect = { preset ->
+                selectedPreset = preset
+                profileDialogOpen = false
+            },
+            onDismiss = { profileDialogOpen = false },
+        )
     }
 
     if (card != null && confirmingDelete) {
@@ -389,7 +505,7 @@ private fun ScanDialog(
 @Composable
 private fun NfcUidReader(
     enabled: Boolean,
-    onUid: (String) -> Unit,
+    onTagRead: (ScannedTagInfo) -> Unit,
     onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -412,8 +528,27 @@ private fun NfcUidReader(
 
         val callback = NfcAdapter.ReaderCallback { tag ->
             val uid = tag.id
+            val nfcA = runCatching { NfcA.get(tag) }.getOrNull()
+            val atqa = nfcA?.atqa
+            val sak = nfcA?.sak
+            val techs = tag.techList
+                .map { it.substringAfterLast('.') }
+                .joinToString(", ")
+                .ifBlank { "NfcA" }
+            val derivedParams = if (atqa != null && atqa.size >= 2 && sak != null) {
+                runCatching { NfcAParams.fromAtqaSak(atqa, sak) }.getOrNull()
+            } else {
+                null
+            }
+            val info = ScannedTagInfo(
+                uidHex = uid.toHex(),
+                atqaHex = atqa?.toSpacedHex(),
+                sakHex = sak?.let { "%02X".format(it.toInt() and 0xFF) },
+                techs = techs,
+                derivedParams = derivedParams,
+            )
             activity.runOnUiThread {
-                if (uid.size in SupportedUidSizes) onUid(uid.toHex()) else onError(invalidUidMessage)
+                if (uid.size in SupportedUidSizes) onTagRead(info) else onError(invalidUidMessage)
             }
         }
         adapter.enableReaderMode(
@@ -426,6 +561,209 @@ private fun NfcUidReader(
         )
         onDispose { runCatching { adapter.disableReaderMode(activity) } }
     }
+}
+
+@Composable
+private fun ScannedTagCard(
+    info: ScannedTagInfo,
+    onApplyParams: (NfcAParams) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.scanned_card_info),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = stringResource(
+                    R.string.scanned_atqa_sak_tech,
+                    info.atqaHex ?: "—",
+                    info.sakHex ?: "—",
+                    info.techs,
+                ),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            )
+            if (info.uidHex.length == 8 && info.uidHex.startsWith("08")) {
+                Text(
+                    text = stringResource(R.string.random_uid_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            info.derivedParams?.let { params ->
+                TextButton(
+                    onClick = { onApplyParams(params) },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(stringResource(R.string.apply_scanned_params))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmulationProfileSection(
+    preset: EmulationProfilePreset,
+    defaultParams: NfcAParams,
+    customParams: NfcAParams?,
+    onOpenPicker: () -> Unit,
+) {
+    val summary = when (preset) {
+        EmulationProfilePreset.Auto -> defaultParams.formatSummary()
+        EmulationProfilePreset.UidOnly -> stringResource(R.string.emulation_profile_uid_only_summary)
+        EmulationProfilePreset.Custom -> customParams?.formatSummary() ?: stringResource(R.string.custom_params_hint)
+        else -> preset.fixedParams?.formatSummary().orEmpty()
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenPicker),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.emulation_profile),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(preset.labelRes),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfilePickerDialog(
+    selected: EmulationProfilePreset,
+    defaultParams: NfcAParams,
+    onSelect: (EmulationProfilePreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.emulation_profile)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .selectableGroup(),
+            ) {
+                EmulationProfilePreset.entries.forEach { option ->
+                    val subtitle = when (option) {
+                        EmulationProfilePreset.Auto -> defaultParams.formatSummary()
+                        EmulationProfilePreset.UidOnly -> stringResource(R.string.emulation_profile_uid_only_summary)
+                        EmulationProfilePreset.Custom -> null
+                        else -> option.fixedParams?.formatSummary()
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .selectable(
+                                selected = option == selected,
+                                onClick = { onSelect(option) },
+                                role = Role.RadioButton,
+                            )
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = option == selected, onClick = null)
+                        Column(modifier = Modifier.padding(start = 8.dp)) {
+                            Text(
+                                text = stringResource(option.labelRes),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun CustomParamsEditor(
+    sdd: androidx.compose.foundation.text.input.TextFieldState,
+    cfg: androidx.compose.foundation.text.input.TextFieldState,
+    sak: androidx.compose.foundation.text.input.TextFieldState,
+    rats: androidx.compose.foundation.text.input.TextFieldState,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.custom_params_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HexByteField(sdd, stringResource(R.string.custom_sdd_label), Modifier.weight(1f))
+            HexByteField(cfg, stringResource(R.string.custom_cfg_label), Modifier.weight(1f))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HexByteField(sak, stringResource(R.string.custom_sak_label), Modifier.weight(1f))
+            HexByteField(rats, stringResource(R.string.custom_rats_label), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun HexByteField(
+    state: androidx.compose.foundation.text.input.TextFieldState,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    TextField(
+        state = state,
+        modifier = modifier,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+        label = { Text(label) },
+        inputTransformation = hexDigits(max = 2),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -476,7 +814,7 @@ private fun TextFieldBuffer.spaceBytes() {
 @Composable
 private fun AddCardPreview() {
     PixelCardTheme {
-        CardEditorScreen(card = null, onBack = {}, onSave = { _, _ -> }, onDelete = {})
+        CardEditorScreen(card = null, onBack = {}, onSave = { _, _, _ -> }, onDelete = {})
     }
 }
 
@@ -484,6 +822,6 @@ private fun AddCardPreview() {
 @Composable
 private fun EditCardPreview() {
     PixelCardTheme {
-        CardEditorScreen(card = MockCards[1], onBack = {}, onSave = { _, _ -> }, onDelete = {})
+        CardEditorScreen(card = MockCards[1], onBack = {}, onSave = { _, _, _ -> }, onDelete = {})
     }
 }

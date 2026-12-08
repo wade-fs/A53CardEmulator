@@ -108,6 +108,7 @@ fun CardListScreen(
     onAutomaticPickerClick: () -> Unit = {},
     updateVersion: String? = null,
     onSkipUpdate: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
     managementEnabled: Boolean = true,
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -194,6 +195,13 @@ fun CardListScreen(
                                                     contentDescription = stringResource(R.string.enabled),
                                                 )
                                             }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.nfc_diagnostics)) },
+                                        onClick = {
+                                            appMenuOpen = false
+                                            onOpenDiagnostics()
                                         },
                                     )
                                     DropdownMenuItem(
@@ -505,7 +513,19 @@ private fun CardRow(
                 .heightIn(min = 88.dp),
             leadingContent = { CardBadge(active) },
             supportingContent = {
-                AnimatedVisibility(isDefault) { Text(stringResource(R.string.default_card)) }
+                val defaultLabel = stringResource(R.string.default_card)
+                val profileLabel = if (card.emulationConfig.preset != EmulationProfilePreset.Auto) {
+                    stringResource(card.emulationConfig.preset.labelRes)
+                } else {
+                    null
+                }
+                val subtitle = listOfNotNull(
+                    defaultLabel.takeIf { isDefault },
+                    profileLabel,
+                ).joinToString(" · ")
+                AnimatedVisibility(subtitle.isNotEmpty()) {
+                    Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             },
             trailingContent = {
                 if (busy) {

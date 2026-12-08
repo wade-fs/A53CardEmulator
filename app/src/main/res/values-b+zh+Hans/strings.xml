@@ -127,4 +127,32 @@
     <string name="raw_foreground_activity_required">原始 NFC 访问需要前台界面。</string>
     <string name="raw_app_not_foreground">原始 NFC 访问需要应用位于前台。</string>
     <string name="raw_polling_state_failed">NFC 轮询状态切换失败，状态码 %1$d。</string>
+
+    <!-- Emulation profiles and diagnostics -->
+    <string name="emulation_profile">模拟配置文件</string>
+    <string name="profile_auto">自动（设备默认）</string>
+    <string name="profile_mifare_1k">MIFARE Classic 1K (SAK 08)</string>
+    <string name="profile_mifare_4k">MIFARE Classic 4K (SAK 18)</string>
+    <string name="profile_minimal">精简 / Pixel (SAK 00)</string>
+    <string name="profile_type_4a">标准 ISO-DEP Type 4A (SAK 20)</string>
+    <string name="profile_cts_type_4a">CTS Type-4A (SAK 20)</string>
+    <string name="profile_uid_only">仅写入 UID（原始 NCI）</string>
+    <string name="profile_custom">自定义射频参数</string>
+    <string name="emulation_profile_uid_only_summary">仅写入 LA_NFCID1，保留控制器原有射频参数</string>
+    <string name="reverse_uid_bytes">反转字节序</string>
+    <string name="scanned_card_info">扫描到的卡片信息</string>
+    <string name="scanned_atqa_sak_tech">ATQA：%1$s · SAK：%2$s\n技术类型：%3$s</string>
+    <string name="apply_scanned_params">套用扫描到的 ATQA/SAK</string>
+    <string name="random_uid_warning">提示：以 08 开头的 4 字节 UID 通常是随机卡号，建议多扫两次确认是否固定不变。</string>
+    <string name="custom_sdd_label">SDD (0x30)</string>
+    <string name="custom_cfg_label">CFG (0x31)</string>
+    <string name="custom_sak_label">SAK (0x32)</string>
+    <string name="custom_rats_label">RATS (0x58)</string>
+    <string name="custom_params_hint">请为每个寄存器输入 2 位十六进制数（如 04、00、08、00）。</string>
+    <string name="uid_only_requires_raw_nci">“仅写入 UID”配置需要设备支持原始 NCI 模式。</string>
+    <string name="nfc_diagnostics">NFC 控制器诊断</string>
+    <string name="nfc_diagnostics_loading">正在读取实时 NFC 控制器寄存器…</string>
+    <string name="refresh">刷新</string>
+    <string name="copy_report">复制</string>
+    <string name="close">关闭</string>
 </resources>

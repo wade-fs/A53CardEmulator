@@ -37,6 +37,7 @@ data class SavedCard(
     val name: String,
     val uid: String,
     val id: String = UUID.randomUUID().toString(),
+    val emulationConfig: CardEmulationConfig = CardEmulationConfig(),
 ) {
     init {
         require(uid.length / 2 in SupportedUidSizes && uid.length % 2 == 0) { "Unsupported UID length" }
@@ -111,6 +112,15 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
     var restartDiscoveryAfterSwitch by mutableStateOf(emulator.restartDiscoveryAfterSwitch)
         private set
 
+    var diagnosticsOpen by mutableStateOf(false)
+        private set
+
+    var diagnosticsBusy by mutableStateOf(false)
+        private set
+
+    var diagnosticsReport by mutableStateOf<String?>(null)
+        private set
+
     val grantCommand: String
         get() = "adb shell pm grant ${getApplication<Application>().packageName} " +
             "android.permission.WRITE_SECURE_SETTINGS"
@@ -178,6 +188,11 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleForceRaw() {
         forceRaw = !forceRaw
         emulator.forceRaw = forceRaw
+        if (!emulatorUiState.busy) {
+            activeId?.let { id -> cards.find { it.id == id } }?.let { activeCard ->
+                runAction(PendingAction.Activate(activeCard, activeCard))
+            }
+        }
     }
 
     fun toggleRestartDiscoveryAfterSwitch() {
@@ -194,14 +209,16 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().setAppLanguage(language)
     }
 
-    fun add(name: String, uid: String) {
-        cards = cards + SavedCard(name, uid)
+    fun add(name: String, uid: String, emulationConfig: CardEmulationConfig = CardEmulationConfig()) {
+        cards = cards + SavedCard(name, uid, emulationConfig = emulationConfig)
         store.saveCards(cards)
     }
 
-    fun update(id: String, name: String, uid: String) {
+    fun update(id: String, name: String, uid: String, emulationConfig: CardEmulationConfig = CardEmulationConfig()) {
         val previous = cards.find { it.id == id }
-        cards = cards.map { if (it.id == id) it.copy(name = name, uid = uid) else it }
+        cards = cards.map {
+            if (it.id == id) it.copy(name = name, uid = uid, emulationConfig = emulationConfig) else it
+        }
         store.saveCards(cards)
         PixelCardTileService.requestTileUpdate(getApplication())
         if (activeId == id && !emulatorUiState.busy) {
@@ -279,6 +296,29 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
         emulatorUiState = emulatorUiState.copy(error = null)
     }
 
+    fun openDiagnostics() {
+        diagnosticsOpen = true
+        refreshDiagnostics()
+    }
+
+    fun closeDiagnostics() {
+        diagnosticsOpen = false
+    }
+
+    fun refreshDiagnostics() {
+        if (diagnosticsBusy) return
+        diagnosticsBusy = true
+        val activeCard = activeId?.let { id -> cards.find { it.id == id } }
+        executor.execute {
+            val snapshot = emulator.readDiagnostics()
+            val formatted = formatDiagnosticsReport(snapshot, activeCard)
+            mainHandler.post {
+                diagnosticsReport = formatted
+                diagnosticsBusy = false
+            }
+        }
+    }
+
     override fun onCleared() {
         store.unregisterListener(preferenceListener)
         shizukuPermissionGranter.close()
@@ -309,7 +349,9 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
             pendingAction = null
             return
         }
-        if (action is PendingAction.Activate && emulator.requiresExperimentalRawConsent) {
+        if (action is PendingAction.Activate &&
+            emulator.requiresExperimentalRawConsent(requireRaw = action.card.emulationConfig.isUidOnly)
+        ) {
             emulatorUiState = EmulatorUiState(experimentalRawConfirmationRequired = true)
             return
         }
@@ -363,7 +405,7 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun executeActivation(action: PendingAction.Activate) {
         try {
-            emulator.activate(action.card.uid.hexToBytes())
+            emulator.activate(action.card.uid.hexToBytes(), action.card.emulationConfig)
             mainHandler.post {
                 setActive(action.card.id)
                 finishAction()
@@ -371,7 +413,7 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
         } catch (activationError: Throwable) {
             val rollbackError = runCatching {
                 if (action.previousCard != null) {
-                    emulator.activate(action.previousCard.uid.hexToBytes())
+                    emulator.activate(action.previousCard.uid.hexToBytes(), action.previousCard.emulationConfig)
                     if (action.previousCard.id == action.card.id) {
                         mainHandler.post {
                             cards = cards.map { card ->
@@ -402,4 +444,47 @@ class CardsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun localized(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
+
+    private fun formatDiagnosticsReport(
+        snapshot: NfcDiagnosticsSnapshot,
+        activeCard: SavedCard?,
+    ): String = buildString {
+        appendLine("Device: ${snapshot.manufacturer} ${snapshot.model} (API ${snapshot.sdkInt})")
+        appendLine("NFC Adapter: ${if (snapshot.nfcEnabled) "Enabled" else "Disabled"}")
+        appendLine("OEM Extension: ${if (snapshot.oemSupported) "Supported" else "Unavailable"}")
+        appendLine("Raw NCI: ${if (snapshot.rawNciSupported) "Supported" else "Unavailable"}")
+        appendLine("Active Route: ${snapshot.activeBackend ?: "none"} (forceRaw=${snapshot.forceRaw})")
+        appendLine("Device Default RF: ${snapshot.defaultParams.formatSummary()}")
+        appendLine()
+        if (activeCard != null) {
+            val targetParams = activeCard.emulationConfig.resolveParams(snapshot.defaultParams)
+            appendLine("Active Card: ${activeCard.name}")
+            appendLine("Target UID: ${activeCard.uid.hexToBytes().toSpacedHex()} (${activeCard.uidSize} bytes)")
+            appendLine("Profile: ${localized(activeCard.emulationConfig.preset.labelRes)}")
+            appendLine("Target RF: ${targetParams?.formatSummary() ?: "UID only (keep controller RF)"}")
+        } else {
+            appendLine("Active Card: none")
+        }
+        appendLine()
+        val params = snapshot.controllerParams
+        if (params == null) {
+            appendLine("Live NFC Controller: ${snapshot.controllerError ?: "unavailable"}")
+        } else {
+            appendLine("Live NFC Controller (CORE_GET_CONFIG):")
+            val liveUid = params[LaNfcid1]
+            val uidStatus = when {
+                liveUid == null -> "missing"
+                activeCard == null -> liveUid.toSpacedHex()
+                liveUid.contentEquals(activeCard.uid.hexToBytes()) -> "${liveUid.toSpacedHex()} [MATCH]"
+                else -> "${liveUid.toSpacedHex()} [MISMATCH]"
+            }
+            appendLine("  0x33 LA_NFCID1: $uidStatus")
+            appendLine("  0x30 LA_BIT_FRAME_SDD: ${params[LaBitFrameSdd]?.toSpacedHex() ?: "n/a"}")
+            appendLine("  0x31 LA_PLATFORM_CONFIG: ${params[LaPlatformConfig]?.toSpacedHex() ?: "n/a"}")
+            appendLine("  0x32 LA_SEL_INFO (SAK): ${params[LaSelInfo]?.toSpacedHex() ?: "n/a"}")
+            appendLine("  0x85 NFCC_CONFIG_CONTROL: ${params[NfccConfigControl]?.toSpacedHex() ?: "n/a"}")
+            appendLine("  0x58 LI_A_RATS_TB1: ${params[LiARatsTb1]?.toSpacedHex() ?: "n/a"}")
+            appendLine("  0x59 LI_A_HISTORICAL_BYTES: ${params[LiAHistoricalBytes]?.toSpacedHex()?.ifBlank { "(empty)" } ?: "n/a"}")
+        }
+    }.trimEnd()
 }

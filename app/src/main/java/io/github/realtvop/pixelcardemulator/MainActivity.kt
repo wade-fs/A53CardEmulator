@@ -26,6 +26,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -165,6 +169,7 @@ class MainActivity : ComponentActivity() {
                         onAutomaticPickerClick = ::openAutomaticPickerSettings,
                         updateVersion = updates.availableVersion,
                         onSkipUpdate = updates::skip,
+                        onOpenDiagnostics = viewModel::openDiagnostics,
                     )
                 }
 
@@ -219,8 +224,12 @@ class MainActivity : ComponentActivity() {
                                 CardEditorScreen(
                                     card = card,
                                     onBack = { editorTarget = null },
-                                    onSave = { name, uid ->
-                                        if (card == null) viewModel.add(name, uid) else viewModel.update(card.id, name, uid)
+                                    onSave = { name, uid, emulationConfig ->
+                                        if (card == null) {
+                                            viewModel.add(name, uid, emulationConfig)
+                                        } else {
+                                            viewModel.update(card.id, name, uid, emulationConfig)
+                                        }
                                         editorTarget = null
                                     },
                                     onDelete = {
@@ -276,6 +285,14 @@ class MainActivity : ComponentActivity() {
                                 Text(getString(R.string.cancel))
                             }
                         },
+                    )
+                }
+                if (viewModel.diagnosticsOpen) {
+                    NfcDiagnosticsDialog(
+                        busy = viewModel.diagnosticsBusy,
+                        report = viewModel.diagnosticsReport,
+                        onRefresh = viewModel::refreshDiagnostics,
+                        onDismiss = viewModel::closeDiagnostics,
                     )
                 }
             }
@@ -383,9 +400,61 @@ private fun SecureSettingsPermissionDialog(
                 }
             }
         },
-        confirmButton = {},
+                confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@androidx.compose.runtime.Composable
+private fun NfcDiagnosticsDialog(
+    busy: Boolean,
+    report: String?,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.nfc_diagnostics)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (busy && report == null) {
+                    CircularProgressIndicator()
+                    Text(stringResource(R.string.nfc_diagnostics_loading))
+                } else {
+                    Text(
+                        text = report ?: stringResource(R.string.nfc_diagnostics_loading),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onRefresh, enabled = !busy) {
+                Text(stringResource(R.string.refresh))
+            }
+        },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (report != null) {
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("NFC diagnostics", report))
+                        },
+                    ) {
+                        Text(stringResource(R.string.copy_report))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.close))
+                }
+            }
         },
     )
 }

@@ -55,7 +55,7 @@ class PixelCardTileService : TileService() {
         if (targetCard != null) {
             executor.execute {
                 try {
-                    emulator.activate(targetCard.uid.hexToBytes())
+                    emulator.activate(targetCard.uid.hexToBytes(), targetCard.emulationConfig)
                     store.saveActiveCardId(targetCard.id)
                     mainHandler.post { updateTile() }
                 } catch (_: Throwable) {

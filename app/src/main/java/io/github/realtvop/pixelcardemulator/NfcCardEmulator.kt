@@ -18,9 +18,23 @@ internal const val NfcFieldResetDelayMillis = 250L
 
 internal interface NfcCardEmulationBackend {
     val isSupported: Boolean
-    fun activate(uid: ByteArray)
+    fun activate(uid: ByteArray, config: CardEmulationConfig = CardEmulationConfig())
     fun deactivate()
 }
+
+data class NfcDiagnosticsSnapshot(
+    val manufacturer: String,
+    val model: String,
+    val sdkInt: Int,
+    val nfcEnabled: Boolean,
+    val oemSupported: Boolean,
+    val rawNciSupported: Boolean,
+    val activeBackend: String?,
+    val forceRaw: Boolean,
+    val defaultParams: NfcAParams,
+    val controllerParams: Map<Int, ByteArray>?,
+    val controllerError: String?,
+)
 
 /** Android 15+'s system-service implementation of NFC-A identity emulation. */
 private class OemNfcCardEmulator(
@@ -33,21 +47,20 @@ private class OemNfcCardEmulator(
     override val isSupported: Boolean
         get() = runCatching { resolveApi(requireEnabled = false) }.isSuccess
 
-    override fun activate(uid: ByteArray) {
+    override fun activate(uid: ByteArray, config: CardEmulationConfig) {
         require(uid.size in SupportedUidSizes) { "Unsupported UID length" }
+        val params = config.resolveParams(RawNfcDeviceCatalog.defaultParams)
+            ?: throw NfcEmulationException(context.getString(R.string.uid_only_requires_raw_nci))
         val api = resolveApi()
-        // Google's NFC stack needs the minimal Pixel profile. Other vendors such as Samsung use
-        // the CTS Type-4A profile, same as the raw NCI catalog.
-        val profile = RawNfcDeviceCatalog.profile
         withOptionalDiscoveryRestart {
             invoke(
                 api,
                 enabled = true,
-                bitFrameSdd = profile.bitFrameSdd.toInt(),
-                platformConfig = profile.platformConfig.toInt(),
-                selInfo = profile.selInfo.toInt(),
+                bitFrameSdd = params.bitFrameSdd.toInt(),
+                platformConfig = params.platformConfig.toInt(),
+                selInfo = params.selInfo.toInt(),
                 nfcid1 = uid,
-                rats = profile.rats.toInt(),
+                rats = params.rats.toInt(),
             )
         }
     }
@@ -172,7 +185,10 @@ class NfcEmulationCoordinator(private val context: Context) {
         }
 
     val requiresExperimentalRawConsent: Boolean
-        get() = raw.isSupported && (!oem.isSupported || forceRaw) && !RawNfcDeviceCatalog.isAllowlisted &&
+        get() = requiresExperimentalRawConsent(requireRaw = false)
+
+    fun requiresExperimentalRawConsent(requireRaw: Boolean): Boolean =
+        raw.isSupported && (requireRaw || !oem.isSupported || forceRaw) && !RawNfcDeviceCatalog.isAllowlisted &&
             preferences.getString(ExperimentalFingerprintKey, null) != Build.FINGERPRINT
 
     fun setActivity(activity: android.app.Activity?) {
@@ -188,17 +204,24 @@ class NfcEmulationCoordinator(private val context: Context) {
         ) { "Could not save raw NFC consent" }
     }
 
-    fun activate(uid: ByteArray) {
-        val backendName = preferences.getString(ActiveBackendKey, null)
-        val (name, backend) = when (backendName) {
-            "oem" -> "oem" to oem
-            "raw" -> "raw" to raw
-            else -> selectBackend()
+    fun activate(uid: ByteArray, config: CardEmulationConfig = CardEmulationConfig()) {
+        val (targetName, targetBackend) = selectBackend(requireRaw = config.isUidOnly)
+        val previousBackendName = preferences.getString(ActiveBackendKey, null)
+        if (previousBackendName != null && previousBackendName != targetName) {
+            val previousBackend = when (previousBackendName) {
+                "raw" -> raw
+                "oem" -> oem
+                else -> null
+            }
+            previousBackend?.deactivate()
+            check(preferences.edit().remove(ActiveBackendKey).commit()) {
+                context.getString(R.string.recovery_route_clear_failed)
+            }
         }
-        check(preferences.edit().putString(ActiveBackendKey, name).commit()) {
+        check(preferences.edit().putString(ActiveBackendKey, targetName).commit()) {
             context.getString(R.string.recovery_route_save_failed)
         }
-        backend.activate(uid)
+        targetBackend.activate(uid, config)
     }
 
     fun deactivate() {
@@ -213,13 +236,38 @@ class NfcEmulationCoordinator(private val context: Context) {
         }
     }
 
-    private fun selectBackend(): Pair<String, NfcCardEmulationBackend> {
+    fun readDiagnostics(): NfcDiagnosticsSnapshot {
+        val adapter = context.getSystemService(NfcManager::class.java)?.defaultAdapter
+        val (controllerParams, controllerError) = raw.readLiveConfig()
+        return NfcDiagnosticsSnapshot(
+            manufacturer = Build.MANUFACTURER,
+            model = Build.MODEL,
+            sdkInt = Build.VERSION.SDK_INT,
+            nfcEnabled = adapter?.isEnabled == true,
+            oemSupported = oem.isSupported,
+            rawNciSupported = raw.isSupported,
+            activeBackend = preferences.getString(ActiveBackendKey, null),
+            forceRaw = forceRaw,
+            defaultParams = RawNfcDeviceCatalog.defaultParams,
+            controllerParams = controllerParams,
+            controllerError = controllerError,
+        )
+    }
+
+    private fun selectBackend(requireRaw: Boolean = false): Pair<String, NfcCardEmulationBackend> {
+        if (requireRaw) {
+            if (!raw.isSupported) throw NfcEmulationException(context.getString(R.string.uid_only_requires_raw_nci))
+            if (!RawNfcDeviceCatalog.isAllowlisted && requiresExperimentalRawConsent(requireRaw = true)) {
+                throw ExperimentalRawConsentRequiredException(context.getString(R.string.raw_consent_required))
+            }
+            return "raw" to raw
+        }
         if (raw.isSupported && RawNfcDeviceCatalog.isAllowlisted && (!oem.isSupported || forceRaw)) {
             return "raw" to raw
         }
         if (oem.isSupported && !forceRaw) return "oem" to oem
         if (!raw.isSupported) throw NfcEmulationException(context.getString(R.string.uid_emulation_unsupported))
-        if (!RawNfcDeviceCatalog.isAllowlisted && requiresExperimentalRawConsent) {
+        if (!RawNfcDeviceCatalog.isAllowlisted && requiresExperimentalRawConsent(requireRaw = false)) {
             throw ExperimentalRawConsentRequiredException(context.getString(R.string.raw_consent_required))
         }
         return "raw" to raw

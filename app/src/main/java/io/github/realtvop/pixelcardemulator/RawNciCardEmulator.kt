@@ -1,7 +1,9 @@
 package io.github.realtvop.pixelcardemulator
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.nfc.NfcManager
 import android.os.Build
@@ -24,13 +26,13 @@ private const val MessageTypeCommand = 1
 private const val CoreSetConfig = 0x02
 private const val CoreGetConfig = 0x03
 
-private const val NfccConfigControl = 0x85
-private const val LaBitFrameSdd = 0x30
-private const val LaPlatformConfig = 0x31
-private const val LaSelInfo = 0x32
-private const val LaNfcid1 = 0x33
-private const val LiARatsTb1 = 0x58
-private const val LiAHistoricalBytes = 0x59
+internal const val NfccConfigControl = 0x85
+internal const val LaBitFrameSdd = 0x30
+internal const val LaPlatformConfig = 0x31
+internal const val LaSelInfo = 0x32
+internal const val LaNfcid1 = 0x33
+internal const val LiARatsTb1 = 0x58
+internal const val LiAHistoricalBytes = 0x59
 
 private val SnapshotParameters = listOf(
     NfccConfigControl,
@@ -51,8 +53,8 @@ internal object RawNfcDeviceCatalog {
         get() = manufacturer in setOf("google", "samsung", "oneplus") ||
             (manufacturer == "sony" && model == "XQ-EC72")
 
-    val profile: RawProfile
-        get() = if (manufacturer == "google") RawProfile.Pixel else RawProfile.CtsType4A
+    val defaultParams: NfcAParams
+        get() = if (manufacturer == "google") NfcAParams.Pixel else NfcAParams.CtsType4A
 
     val prefersDiscoveryTechnology: Boolean
         get() = Build.VERSION.SDK_INT >= 35 && manufacturer == "oneplus" && model == "CPH2747"
@@ -62,21 +64,11 @@ internal object RawNfcDeviceCatalog {
 
     val allowsDiscoveryTechnologyFallback: Boolean
         get() = when (manufacturer) {
-            "samsung" -> Build.VERSION.SDK_INT == 35
+            "samsung" -> Build.VERSION.SDK_INT >= 35
             "oneplus" -> Build.VERSION.SDK_INT >= 35
             "sony" -> model == "XQ-EC72" && Build.VERSION.SDK_INT >= 35
             else -> false
         }
-}
-
-internal enum class RawProfile(
-    val bitFrameSdd: Byte,
-    val platformConfig: Byte,
-    val selInfo: Byte,
-    val rats: Byte,
-) {
-    Pixel(0x04, 0x00, 0x00, 0x00),
-    CtsType4A(0x06, 0x0C, 0x20, 0x40),
 }
 
 internal class RawNciCardEmulator(
@@ -98,7 +90,7 @@ internal class RawNciCardEmulator(
         pollingControl.setActivity(activity)
     }
 
-    override fun activate(uid: ByteArray) {
+    override fun activate(uid: ByteArray, config: CardEmulationConfig) {
         require(uid.size in SupportedUidSizes) { "Unsupported UID length" }
         ensureNfcEnabled()
 
@@ -111,19 +103,47 @@ internal class RawNciCardEmulator(
             context.getString(R.string.raw_snapshot_incomplete)
         }
 
-        val profile = RawNfcDeviceCatalog.profile
         pollingControl.withPaused(fieldResetDelayMillis()) {
-            setPreferredConfiguration(uid, profile)
+            setPreferredConfiguration(uid, config)
             requireUid(uid, R.string.raw_uid_not_retained)
         }
 
         if (!uidMatches(uid)) {
             pollingControl.withPaused(fieldResetDelayMillis()) {
-                setPreferredConfiguration(uid, profile)
+                setPreferredConfiguration(uid, config)
                 Thread.sleep(120)
                 requireUid(uid, R.string.raw_uid_overwritten_after_resume)
             }
             requireUid(uid, R.string.raw_uid_overwritten_after_replay)
+        }
+    }
+
+    /**
+     * Read-only inspection of live NFC controller parameters via `CORE_GET_CONFIG`.
+     * Does not pause polling or modify any controller or stored state.
+     */
+    fun readLiveConfig(): Pair<Map<Int, ByteArray>?, String?> {
+        if (adapter == null) return null to context.getString(R.string.nfc_unavailable)
+        if (!adapter.isEnabled) return null to context.getString(R.string.nfc_turn_on_to_activate)
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            return null to context.getString(R.string.permission_required)
+        }
+        if (!transport.isSupported) return null to context.getString(R.string.uid_emulation_unsupported)
+
+        val values = linkedMapOf<Int, ByteArray>()
+        var lastError: Throwable? = null
+        runCatching { values.putAll(getConfig(SnapshotParameters)) }
+            .onFailure { lastError = it }
+        for (parameter in SnapshotParameters) {
+            if (parameter !in values) {
+                runCatching { values.putAll(getConfig(listOf(parameter))) }
+                    .onFailure { lastError = it }
+            }
+        }
+        return if (values.isNotEmpty()) {
+            values to null
+        } else {
+            null to (lastError?.message ?: context.getString(R.string.raw_communication_failed))
         }
     }
 
@@ -156,28 +176,34 @@ internal class RawNciCardEmulator(
         clearPendingSnapshot()
     }
 
-    private fun setProfile(uid: ByteArray, profile: RawProfile) {
+    private fun setProfile(uid: ByteArray, params: NfcAParams) {
         setConfig(
             listOf(
                 NfccConfigControl to byteArrayOf(0x00),
-                LaBitFrameSdd to byteArrayOf(profile.bitFrameSdd),
-                LaPlatformConfig to byteArrayOf(profile.platformConfig),
-                LaSelInfo to byteArrayOf(profile.selInfo),
+                LaBitFrameSdd to byteArrayOf(params.bitFrameSdd),
+                LaPlatformConfig to byteArrayOf(params.platformConfig),
+                LaSelInfo to byteArrayOf(params.selInfo),
                 LaNfcid1 to uid,
-                LiARatsTb1 to byteArrayOf(profile.rats),
+                LiARatsTb1 to byteArrayOf(params.rats),
             ),
         )
     }
 
-    private fun setPreferredConfiguration(uid: ByteArray, profile: RawProfile) {
-        if (RawNfcDeviceCatalog.prefersUidOnly) {
+    private fun setPreferredConfiguration(uid: ByteArray, config: CardEmulationConfig) {
+        if (config.isUidOnly) {
+            setConfig(listOf(LaNfcid1 to uid))
+            requireUid(uid, R.string.raw_uid_only_not_retained)
+            return
+        }
+        if (config.preset == EmulationProfilePreset.Auto && RawNfcDeviceCatalog.prefersUidOnly) {
             val uidOnlyWorked = runCatching {
                 setConfig(listOf(LaNfcid1 to uid))
                 requireUid(uid, R.string.raw_uid_only_not_retained)
             }.isSuccess
             if (uidOnlyWorked) return
         }
-        setProfile(uid, profile)
+        val params = requireNotNull(config.resolveParams(RawNfcDeviceCatalog.defaultParams))
+        setProfile(uid, params)
     }
 
     private fun readCompleteSnapshot(): Map<Int, ByteArray> {

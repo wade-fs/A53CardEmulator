@@ -81,6 +81,7 @@
     <string name="language_system_default">System default</string>
     <string name="language_english" translatable="false">English</string>
     <string name="language_simplified_chinese" translatable="false">简体中文</string>
+    <string name="language_traditional_chinese" translatable="false">正體中文</string>
     <string name="star_on_github">Star on GitHub</string>
 
     <!-- Banner at the top of the card list when GitHub has a newer release -->
@@ -131,4 +132,32 @@
     <string name="raw_foreground_activity_required">A foreground activity is required for raw NFC access.</string>
     <string name="raw_app_not_foreground">The app must be in the foreground for raw NFC access.</string>
     <string name="raw_polling_state_failed">NFC polling state change failed with status %1$d.</string>
+
+    <!-- Emulation profiles and diagnostics -->
+    <string name="emulation_profile">Emulation profile</string>
+    <string name="profile_auto">Auto (device default)</string>
+    <string name="profile_mifare_1k">MIFARE Classic 1K (SAK 08)</string>
+    <string name="profile_mifare_4k">MIFARE Classic 4K (SAK 18)</string>
+    <string name="profile_minimal">Minimal / Pixel (SAK 00)</string>
+    <string name="profile_type_4a">Standard ISO-DEP Type 4A (SAK 20)</string>
+    <string name="profile_cts_type_4a">CTS Type-4A (SAK 20)</string>
+    <string name="profile_uid_only">UID only (Raw NCI)</string>
+    <string name="profile_custom">Custom RF parameters</string>
+    <string name="emulation_profile_uid_only_summary">Only updates LA_NFCID1; keeps controller RF parameters</string>
+    <string name="reverse_uid_bytes">Reverse byte order</string>
+    <string name="scanned_card_info">Scanned card details</string>
+    <string name="scanned_atqa_sak_tech">ATQA: %1$s · SAK: %2$s\nTech: %3$s</string>
+    <string name="apply_scanned_params">Apply scanned ATQA/SAK</string>
+    <string name="random_uid_warning">Note: 4-byte UIDs starting with 08 often indicate a random UID. Scan twice to verify it stays identical.</string>
+    <string name="custom_sdd_label">SDD (0x30)</string>
+    <string name="custom_cfg_label">CFG (0x31)</string>
+    <string name="custom_sak_label">SAK (0x32)</string>
+    <string name="custom_rats_label">RATS (0x58)</string>
+    <string name="custom_params_hint">Enter 2 hex digits for each register (e.g. 04, 00, 08, 00).</string>
+    <string name="uid_only_requires_raw_nci">“UID only” profile requires Raw NCI support on this device.</string>
+    <string name="nfc_diagnostics">NFC diagnostics</string>
+    <string name="nfc_diagnostics_loading">Reading live NFC controller registers…</string>
+    <string name="refresh">Refresh</string>
+    <string name="copy_report">Copy</string>
+    <string name="close">Close</string>
 </resources>
