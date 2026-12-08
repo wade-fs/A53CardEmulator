@@ -1,0 +1,111 @@
+package com.wade.a53_nfc_emulator
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val PreferencesName = "office_cards"
+private const val CardsKey = "cards"
+private const val DefaultCardKey = "default_card"
+private const val ActiveCardKey = "active_card"
+
+/** Synchronous persistence for the small card catalog. */
+class CardStore(context: Context) {
+    private val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
+
+    fun loadCards(): List<SavedCard> = runCatching {
+        val array = JSONArray(preferences.getString(CardsKey, "[]"))
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                val uid = Base64.decode(item.getString("uid"), Base64.NO_WRAP)
+                if (uid.size in SupportedUidSizes) {
+                    val preset = EmulationProfilePreset.fromStorageId(item.optString("profile", ""))
+                    val customObj = item.optJSONObject("customParams")
+                    val customParams = customObj?.let { obj ->
+                        val sdd = obj.optString("sdd", "").parseHexByteOrNull()
+                        val cfg = obj.optString("cfg", "").parseHexByteOrNull()
+                        val sak = obj.optString("sak", "").parseHexByteOrNull()
+                        val rats = obj.optString("rats", "").parseHexByteOrNull()
+                        if (sdd != null && cfg != null && sak != null && rats != null) {
+                            NfcAParams(sdd, cfg, sak, rats)
+                        } else {
+                            null
+                        }
+                    }
+                    add(
+                        SavedCard(
+                            id = item.getString("id"),
+                            name = item.getString("name"),
+                            uid = uid.toHex(),
+                            emulationConfig = CardEmulationConfig(preset, customParams),
+                        ),
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveCards(cards: List<SavedCard>) {
+        val array = JSONArray().apply {
+            cards.forEach { card ->
+                val obj = JSONObject()
+                    .put("id", card.id)
+                    .put("name", card.name)
+                    .put("uid", Base64.encodeToString(card.uid.hexToBytes(), Base64.NO_WRAP))
+                if (card.emulationConfig.preset != EmulationProfilePreset.Auto) {
+                    obj.put("profile", card.emulationConfig.preset.storageId)
+                }
+                card.emulationConfig.customParams?.let { params ->
+                    obj.put(
+                        "customParams",
+                        JSONObject()
+                            .put("sdd", params.bitFrameSdd.toHexByte())
+                            .put("cfg", params.platformConfig.toHexByte())
+                            .put("sak", params.selInfo.toHexByte())
+                            .put("rats", params.rats.toHexByte()),
+                    )
+                }
+                put(obj)
+            }
+        }
+        check(preferences.edit().putString(CardsKey, array.toString()).commit()) {
+            "Could not save cards"
+        }
+    }
+
+    fun loadDefaultCardId(): String? = preferences.getString(DefaultCardKey, null)
+
+    fun saveDefaultCardId(id: String?) {
+        check(preferences.edit().putString(DefaultCardKey, id).commit()) {
+            "Could not save the default card"
+        }
+    }
+
+    fun loadActiveCardId(): String? = preferences.getString(ActiveCardKey, null)
+
+    fun saveActiveCardId(id: String?) {
+        check(preferences.edit().putString(ActiveCardKey, id).commit()) {
+            "Could not save the active card"
+        }
+    }
+
+    fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        preferences.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+}
+
+val SupportedUidSizes = setOf(4, 7, 10)
+
+fun String.hexToBytes(): ByteArray {
+    require(length % 2 == 0) { "Hex value must contain complete bytes" }
+    return ByteArray(length / 2) { index -> substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+}
+
+fun ByteArray.toHex(): String = joinToString(separator = "") { byte -> "%02X".format(byte) }

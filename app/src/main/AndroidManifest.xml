@@ -57,7 +57,7 @@
             android:launchMode="singleTop"
             android:noHistory="true"
             android:showWhenLocked="true"
-            android:taskAffinity="io.github.realtvop.pixelcardemulator.card_picker"
+            android:taskAffinity="com.wade.a53_nfc_emulator.card_picker"
             android:turnScreenOn="true" />
         <receiver
             android:name=".NfcFieldReceiver"

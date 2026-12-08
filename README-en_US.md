@@ -58,7 +58,7 @@ These demo screenshots were captured from the Android Emulator. The editor uses 
    - **Wireless debugging**: Tap **Grant with wireless debugging**. In Developer options, open **Wireless debugging** → **Pair device with pairing code**, then enter the code from the setup notification.
    - **Computer ADB**: Run:
    ```bash
-   adb shell pm grant io.github.realtvop.pixelcardemulator android.permission.WRITE_SECURE_SETTINGS
+   adb shell pm grant com.wade.a53_nfc_emulator android.permission.WRITE_SECURE_SETTINGS
    ```
 3. Enable NFC, open the app, scan or add your card, and tap to activate.
 

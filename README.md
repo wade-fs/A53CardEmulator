@@ -58,7 +58,7 @@
    - **無線偵錯**：點一下「透過無線偵錯授權」，在開發人員選項中開啟「無線偵錯」→「使用配對碼配對裝置」，再於設定通知中輸入配對碼。
    - **電腦 ADB**：執行：
    ```bash
-   adb shell pm grant io.github.realtvop.pixelcardemulator android.permission.WRITE_SECURE_SETTINGS
+   adb shell pm grant com.wade.a53_nfc_emulator android.permission.WRITE_SECURE_SETTINGS
    ```
 3. 開啟 NFC，打開應用程式，掃描或新增卡片，點一下卡片即可啟用。
 

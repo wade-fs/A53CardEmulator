@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  FDROID_APP_ID: io.github.realtvop.pixelcardemulator
+  FDROID_APP_ID: com.wade.a53_nfc_emulator
 
 jobs:
   build:
@@ -75,7 +75,7 @@ jobs:
       - name: Upload F-Droid build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pixelcardemulator-fdroid-${{ github.sha }}
+          name: a53-nfc-emulator-fdroid-${{ github.sha }}
           path: |
             ${{ runner.temp }}/fdroiddata/tmp/**/*.apk
             ${{ runner.temp }}/fdroiddata/tmp/**/*.tar.gz

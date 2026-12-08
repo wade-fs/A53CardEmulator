@@ -4,18 +4,36 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.4)"
+        required: true
+        type: string
+      draft:
+        description: "Create as draft instead of publishing immediately"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark release as pre-release"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build signed release and create draft
+    name: Build signed release and publish
     runs-on: ubuntu-latest
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -24,17 +42,32 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [[ -z "$tag" || "$tag" != v* ]]; then
+            echo "Release tag must start with 'v' (got: '$tag')." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Restore release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          test -n "$ANDROID_KEYSTORE_BASE64"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/pixelcardemulator-release.jks"
-          chmod 600 "$RUNNER_TEMP/pixelcardemulator-release.jks"
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 secret." >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release-keystore.jks"
+          chmod 600 "$RUNNER_TEMP/release-keystore.jks"
 
-      - name: Build signed release APK
+      - name: Test and build signed release APK
         env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/pixelcardemulator-release.jks
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -43,25 +76,48 @@ jobs:
           test -n "$ANDROID_KEY_ALIAS"
           test -n "$ANDROID_KEY_PASSWORD"
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace -PgithubUpdateCheck=true assembleRelease
+          ./gradlew --no-daemon --stacktrace test -PgithubUpdateCheck=true assembleRelease
           test -f app/build/outputs/apk/release/app-release.apk
 
-      - name: Create or update draft GitHub release
+      - name: Prepare versioned release artifacts
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          apk_name="A53CardEmulator-${RELEASE_TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/release-assets/$apk_name"
+          (cd "$RUNNER_TEMP/release-assets" && sha256sum "$apk_name" > "${apk_name}.sha256")
+
+      - name: Create or publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IS_DRAFT: ${{ inputs.draft == true }}
+          IS_PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
-          tag="$GITHUB_REF_NAME"
-          apk="app/build/outputs/apk/release/app-release.apk"
+          apk="$RUNNER_TEMP/release-assets/A53CardEmulator-${RELEASE_TAG}.apk"
+          sha="$RUNNER_TEMP/release-assets/A53CardEmulator-${RELEASE_TAG}.apk.sha256"
 
-          if gh release view "$tag" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx true; then
-            gh release upload "$tag" "$apk" --clobber
-          elif gh release view "$tag" >/dev/null 2>&1; then
-            echo "A published release already exists for $tag; refusing to replace it." >&2
+          if gh release view "$RELEASE_TAG" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx true; then
+            gh release upload "$RELEASE_TAG" "$apk" "$sha" --clobber
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          elif gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "A published release already exists for $RELEASE_TAG; refusing to replace it." >&2
             exit 1
           else
-            gh release create "$tag" "$apk" \
-              --draft \
-              --verify-tag \
-              --title "PixelCardEmulator $tag" \
-              --generate-notes
+            flags=(--title "A53CardEmulator $RELEASE_TAG" --generate-notes)
+            if [[ "$IS_DRAFT" == "true" ]]; then
+              flags+=(--draft)
+            fi
+            if [[ "$IS_PRERELEASE" == "true" || "$RELEASE_TAG" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+              flags+=(--verify-tag)
+            else
+              flags+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$RELEASE_TAG" "$apk" "$sha" "${flags[@]}"
           fi

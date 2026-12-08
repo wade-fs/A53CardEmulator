@@ -43,11 +43,11 @@ if (releaseTaskRequested && !releaseSigningConfigured && !allowUnsignedRelease) 
 val githubUpdateCheck = providers.gradleProperty("githubUpdateCheck").map(String::toBoolean).getOrElse(false)
 
 android {
-    namespace = "io.github.realtvop.pixelcardemulator"
+    namespace = "com.wade.a53_nfc_emulator"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.realtvop.pixelcardemulator"
+        applicationId = "com.wade.a53_nfc_emulator"
         // Dynamic color needs Android 12, so the theme has no static fallback palette.
         minSdk = 35
         targetSdk = 37

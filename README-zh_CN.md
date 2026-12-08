@@ -58,7 +58,7 @@
    - **无线调试**：点按“通过无线调试授权”，在开发者选项中打开“无线调试”→“使用配对码配对设备”，再从设置通知中输入配对码。
    - **电脑 ADB**：运行：
    ```bash
-   adb shell pm grant io.github.realtvop.pixelcardemulator android.permission.WRITE_SECURE_SETTINGS
+   adb shell pm grant com.wade.a53_nfc_emulator android.permission.WRITE_SECURE_SETTINGS
    ```
 3. 开启 NFC，打开应用，扫描或添加卡片，然后点按卡片即可激活。
 

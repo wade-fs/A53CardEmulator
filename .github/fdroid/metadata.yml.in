@@ -2,13 +2,13 @@ Categories:
   - Connectivity
 License: Apache-2.0
 AuthorName: RealTvop
-SourceCode: https://github.com/realtvop/PixelCardEmulator
-IssueTracker: https://github.com/realtvop/PixelCardEmulator/issues
+SourceCode: https://github.com/wade-fs/A53CardEmulator
+IssueTracker: https://github.com/wade-fs/A53CardEmulator/issues
 
-AutoName: PixelCardEmulator
+AutoName: A53CardEmulator
 
 RepoType: git
-Repo: https://github.com/realtvop/PixelCardEmulator.git
+Repo: https://github.com/wade-fs/A53CardEmulator.git
 
 Builds:
   - versionName: '__VERSION_NAME__'
